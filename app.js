@@ -1,7 +1,9 @@
+// fahrwerk-release: 2
 "use strict";
 
 const byId = id => document.getElementById(id);
 const storageKey = "fahrwerk.fahrten.v1";
+const updateDraftKey = "fahrwerk.update-draft.v1";
 const transferFormat = "fahrWerk-Fahrten";
 const form = byId("trip-form");
 const primary = byId("trip-action");
@@ -11,6 +13,7 @@ const endLabel = byId("end-label");
 const startKm = byId("odometer-start");
 const endKm = byId("odometer-end");
 const month = byId("month");
+const updateFields = [startLabel, startKm, endLabel, endKm, month];
 const receiver = byId("receiver");
 const video = byId("camera");
 const dateTime = new Intl.DateTimeFormat("de-DE", {dateStyle: "medium", timeStyle: "short"});
@@ -348,6 +351,76 @@ async function scan()
     }
 }
 
+function restoreUpdateDraft()
+{
+    try
+    {
+        const draft = JSON.parse(sessionStorage.getItem(updateDraftKey));
+        sessionStorage.removeItem(updateDraftKey);
+        if (draft && draft.activeId === (state.active?.id ?? null))
+        {
+            form.elements.purpose.value = draft.purpose;
+            for (const field of updateFields)
+            {
+                field.value = draft.fields[field.id] ?? field.value;
+            }
+            showHistory();
+        }
+    }
+    catch
+    {
+        // The mileage log itself is stored separately.
+    }
+}
+
+function workerRelease(worker)
+{
+    return new Promise(resolve =>
+    {
+        const channel = new MessageChannel();
+        const finish = release =>
+        {
+            clearTimeout(timer);
+            channel.port1.close();
+            resolve(release);
+        };
+        const timer = setTimeout(() => finish(null), 2000);
+        channel.port1.onmessage = event => finish(event.data);
+        try
+        {
+            worker.postMessage("release", [channel.port2]);
+        }
+        catch
+        {
+            finish(null);
+            channel.port2.close();
+        }
+    });
+}
+
+function installationFinished(worker)
+{
+    return new Promise(resolve =>
+    {
+        const finish = () =>
+        {
+            clearTimeout(timer);
+            worker.removeEventListener("statechange", check);
+            resolve();
+        };
+        const check = () =>
+        {
+            if (["installed", "activating", "activated", "redundant"].includes(worker.state))
+            {
+                finish();
+            }
+        };
+        const timer = setTimeout(finish, 20000);
+        worker.addEventListener("statechange", check);
+        check();
+    });
+}
+
 function initOffline()
 {
     const status = byId("offline-status");
@@ -357,10 +430,14 @@ function initOffline()
         return;
     }
     const serviceWorker = navigator.serviceWorker;
-    let installingUpdate = false;
+    const manualUpdate = byId("check-update");
+    const installUpdate = byId("apply-update");
+    const releaseMarker = 'meta[name="fahrwerk-release"]';
+    const current = Number(document.querySelector(releaseMarker).content);
+    let applyingUpdate = false;
     serviceWorker.addEventListener("controllerchange", () =>
     {
-        if (installingUpdate)
+        if (applyingUpdate)
         {
             location.reload();
         }
@@ -371,30 +448,124 @@ function initOffline()
     });
     serviceWorker.register("service-worker.js", {updateViaCache: "none"}).then(registration =>
     {
-        const update = byId("apply-update");
-        const showUpdate = () =>
+        async function showUpdate()
         {
-            update.hidden = !registration.waiting || !serviceWorker.controller;
-        };
-        registration.addEventListener("updatefound", () =>
-        {
-            registration.installing?.addEventListener("statechange", showUpdate);
-        });
-        update.addEventListener("click", () =>
-        {
-            if (captureInProgress || state?.active)
+            const candidate = registration.waiting || registration.active;
+            const release = candidate && await workerRelease(candidate);
+            if (candidate === (registration.waiting || registration.active))
             {
-                message("trip-status", "Bitte beende die laufende Fahrt vor dem Update.");
-                return;
+                installUpdate.hidden = !Number.isSafeInteger(release) || release <= current;
             }
-            if (registration.waiting)
+        }
+
+        async function watchInstallation()
+        {
+            if (registration.installing)
             {
-                installingUpdate = true;
+                await installationFinished(registration.installing);
+                await showUpdate();
+            }
+        }
+
+        function lookForUpdate()
+        {
+            if (document.visibilityState === "visible" && navigator.onLine)
+            {
+                registration.update().catch(() => {});
+            }
+        }
+
+        async function update(event)
+        {
+            const checkServer = event.currentTarget === manualUpdate;
+            manualUpdate.disabled = installUpdate.disabled = true;
+            message("update-status", checkServer ? "Suche nach einer neuen Version …" : "Update wird übernommen …");
+            try
+            {
+                let latest;
+                if (checkServer)
+                {
+                    const address = new URL("index.html", registration.scope);
+                    address.searchParams.set("update-check", Date.now());
+                    const response = await fetch(address, {cache: "no-store"});
+                    if (!response.ok)
+                    {
+                        throw new Error("Der veröffentlichte Stand ist gerade nicht erreichbar.");
+                    }
+                    const html = new DOMParser().parseFromString(await response.text(), "text/html");
+                    latest = Number(html.querySelector(releaseMarker)?.content);
+                    if (!Number.isSafeInteger(latest) || latest < current)
+                    {
+                        throw new Error("Der Server liefert noch einen älteren oder unvollständigen Stand.");
+                    }
+                    if (latest === current)
+                    {
+                        message("update-status", "Version " + byId("app-version").textContent + " ist aktuell.");
+                        return;
+                    }
+                    if (!registration.installing)
+                    {
+                        await registration.update();
+                    }
+                    if (registration.installing)
+                    {
+                        await installationFinished(registration.installing);
+                    }
+                }
+                const candidate = registration.waiting || registration.active;
+                const release = candidate && await workerRelease(candidate);
+                if (!Number.isSafeInteger(release) || release <= current || (checkServer && release !== latest))
+                {
+                    throw new Error("Die neue Version ist noch nicht vollständig verfügbar.");
+                }
+                if (captureInProgress)
+                {
+                    throw new Error("Bitte warte, bis die Standortermittlung abgeschlossen ist.");
+                }
+                try
+                {
+                    sessionStorage.setItem(updateDraftKey, JSON.stringify({
+                        activeId: state?.active?.id ?? null, purpose: form.elements.purpose.value,
+                        fields: Object.fromEntries(updateFields.map(field => [field.id, field.value]))
+                    }));
+                }
+                catch
+                {
+                    throw new Error("Die aktuellen Eingaben konnten für das Update nicht zwischengespeichert werden.");
+                }
+                message("update-status", "Die neue Version wird geöffnet …");
+                applyingUpdate = true;
                 stopCamera();
-                registration.waiting.postMessage("activate");
+                if (candidate === serviceWorker.controller)
+                {
+                    location.reload();
+                    return;
+                }
+                candidate.postMessage({activate: release});
+                await new Promise(resolve => setTimeout(resolve, 6000));
+                message("update-status", "Das Update wurde geladen. Öffne fahrWerk erneut, um es zu starten.");
             }
-        });
+            catch (error)
+            {
+                message("update-status", error instanceof TypeError ? "Update derzeit nicht erreichbar." : error.message, true);
+            }
+            finally
+            {
+                applyingUpdate = false;
+                manualUpdate.disabled = installUpdate.disabled = false;
+            }
+        }
+
+        manualUpdate.hidden = false;
+        manualUpdate.addEventListener("click", update);
+        installUpdate.addEventListener("click", update);
+        registration.addEventListener("updatefound", watchInstallation);
+        serviceWorker.addEventListener("controllerchange", showUpdate);
+        document.addEventListener("visibilitychange", lookForUpdate);
+        window.addEventListener("online", lookForUpdate);
+        watchInstallation();
         showUpdate();
+        lookForUpdate();
         if (serviceWorker.controller)
         {
             status.textContent = "Offline bereit";
@@ -410,6 +581,7 @@ try
     state = load();
     month.value = localMonth(new Date());
     restoreForm();
+    restoreUpdateDraft();
 }
 catch (error)
 {
