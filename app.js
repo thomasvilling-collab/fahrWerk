@@ -1,4 +1,4 @@
-// fahrwerk-release: 2
+// fahrwerk-release: 3
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -13,7 +13,12 @@ const endLabel = byId("end-label");
 const startKm = byId("odometer-start");
 const endKm = byId("odometer-end");
 const month = byId("month");
-const updateFields = [startLabel, startKm, endLabel, endKm, month];
+const purposeSelect = byId("purpose");
+const customPurpose = byId("custom-purpose");
+const updateFields = [startLabel, startKm, endLabel, endKm, month, customPurpose];
+const fixedPurposes = new Map([
+    ["forest", "Waldarbeit"], ["grassland", "Grünlandarbeit"], ["work", "Fahrt zur Arbeit"]
+]);
 const receiver = byId("receiver");
 const video = byId("camera");
 const dateTime = new Intl.DateTimeFormat("de-DE", {dateStyle: "medium", timeStyle: "short"});
@@ -59,6 +64,50 @@ function localMonth(date)
     return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0");
 }
 
+function showCustomPurpose()
+{
+    byId("custom-purpose-label").hidden = purposeSelect.value !== "custom";
+}
+
+function refreshPurposes()
+{
+    const saved = state.savedPurposes ?? [];
+    const group = byId("saved-purposes");
+    const selected = purposeSelect.value;
+    group.replaceChildren(...saved.map(label => new Option(label, "own:" + label)));
+    group.hidden = saved.length === 0;
+    purposeSelect.value = selected;
+    if (!purposeSelect.value)
+    {
+        purposeSelect.value = "forest";
+    }
+}
+
+function readPurpose()
+{
+    const value = purposeSelect.value;
+    if (fixedPurposes.has(value))
+    {
+        return {purpose: value, purposeLabel: undefined};
+    }
+    let label = (value === "custom" ? customPurpose.value : value.slice("own:".length)).trim();
+    if (!label || label.length > 80)
+    {
+        customPurpose.focus();
+        throw new Error("Bitte gib einen eigenen Fahrtzweck mit bis zu 80 Zeichen ein.");
+    }
+    const key = label.toLocaleLowerCase("de");
+    for (const [purpose, title] of fixedPurposes)
+    {
+        if (title.toLocaleLowerCase("de") === key)
+        {
+            return {purpose, purposeLabel: undefined};
+        }
+    }
+    label = state.savedPurposes?.find(name => name.toLocaleLowerCase("de") === key) ?? label;
+    return {purpose: "custom", purposeLabel: label};
+}
+
 function selectedTrips()
 {
     return state.trips.filter(trip => !month.value || localMonth(new Date(trip.started)) === month.value);
@@ -87,7 +136,7 @@ function showHistory()
     {
         const row = document.createElement("li");
         const heading = document.createElement("strong");
-        heading.textContent = (trip.purpose === "forest" ? "Waldarbeit" : "Grünlandarbeit") +
+        heading.textContent = (fixedPurposes.get(trip.purpose) ?? trip.purposeLabel ?? "Fahrt") +
             " · " + dateTime.format(new Date(trip.started));
         const detail = document.createElement("span");
         detail.textContent = place(trip.start) + "\n→ " + place(trip.end);
@@ -118,6 +167,7 @@ function showHistory()
 function restoreForm()
 {
     const trip = state.active;
+    refreshPurposes();
     byId("entry-heading").textContent = trip ? "Laufende Fahrt" : "Neue Fahrt";
     primary.textContent = trip ? "Fahrt beenden" : "Fahrt starten";
     byId("end-fields").hidden = !trip;
@@ -128,11 +178,17 @@ function restoreForm()
         " · " + coordinates(trip.start.gps) : "";
     if (trip)
     {
-        form.elements.purpose.value = trip.purpose;
+        purposeSelect.value = trip.purpose === "custom" ? "own:" + trip.purposeLabel : trip.purpose;
+        if (!purposeSelect.value)
+        {
+            purposeSelect.value = "custom";
+            customPurpose.value = trip.purposeLabel ?? "";
+        }
         startLabel.value = trip.start.label;
         startKm.value = trip.odometerStart === null ? "" : decimal.format(trip.odometerStart).replaceAll(".", "");
     }
     manual.hidden = true;
+    showCustomPurpose();
     showHistory();
 }
 
@@ -189,12 +245,17 @@ async function savePosition(withGps)
     const timestamp = new Date().toISOString();
     const label = (current ? endLabel : startLabel).value.trim();
     const startText = startLabel.value.trim();
-    const purpose = form.elements.purpose.value;
     captureInProgress = true;
     primary.disabled = manual.disabled = byId("discard").disabled = true;
     let gps;
     try
     {
+        const purpose = readPurpose();
+        const savedPurposes = [...(state.savedPurposes ?? [])];
+        if (purpose.purposeLabel && !savedPurposes.includes(purpose.purposeLabel))
+        {
+            savedPurposes.push(purpose.purposeLabel);
+        }
         const odometerStart = readOdometer(startKm);
         const odometerEnd = current ? readOdometer(endKm) : null;
         if (odometerStart !== null && odometerEnd !== null && odometerEnd < odometerStart)
@@ -232,9 +293,9 @@ async function savePosition(withGps)
         const endpoint = {label, gps: gps ?? null};
         if (current)
         {
-            const trip = {...current, purpose, end: endpoint, ended: timestamp, odometerStart, odometerEnd,
+            const trip = {...current, ...purpose, end: endpoint, ended: timestamp, odometerStart, odometerEnd,
                 start: {...current.start, label: startText}};
-            persist({active: null, trips: [trip, ...state.trips]});
+            persist({...state, savedPurposes, active: null, trips: [trip, ...state.trips]});
             form.reset();
             message("trip-status", "Fahrt auf diesem Gerät gespeichert.");
         }
@@ -242,7 +303,7 @@ async function savePosition(withGps)
         {
             const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
                 value => value.toString(16).padStart(2, "0")).join("");
-            persist({...state, active: {id, purpose, start: endpoint, started: timestamp, odometerStart}});
+            persist({...state, savedPurposes, active: {id, ...purpose, start: endpoint, started: timestamp, odometerStart}});
             message("trip-status", "Start gespeichert. Tippe am Ziel auf „Fahrt beenden“.");
         }
         restoreForm();
@@ -364,6 +425,7 @@ function restoreUpdateDraft()
             {
                 field.value = draft.fields[field.id] ?? field.value;
             }
+            showCustomPurpose();
             showHistory();
         }
     }
@@ -589,6 +651,7 @@ catch (error)
     message("trip-status", "Der Gerätespeicher ist nicht verfügbar oder die gespeicherten Fahrten konnten nicht gelesen werden.", true);
 }
 
+purposeSelect.addEventListener("change", showCustomPurpose);
 form.addEventListener("submit", event =>
 {
     event.preventDefault();
