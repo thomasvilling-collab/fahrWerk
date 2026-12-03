@@ -1,4 +1,4 @@
-// fahrwerk-release: 3
+// fahrwerk-release: 4
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -12,10 +12,12 @@ const startLabel = byId("start-label");
 const endLabel = byId("end-label");
 const startKm = byId("odometer-start");
 const endKm = byId("odometer-end");
+const tachoscanButtons = document.querySelectorAll("[data-odometer-scan]");
+const vehiclePlate = byId("vehicle-plate");
 const month = byId("month");
 const purposeSelect = byId("purpose");
 const customPurpose = byId("custom-purpose");
-const updateFields = [startLabel, startKm, endLabel, endKm, month, customPurpose];
+const updateFields = [startLabel, startKm, endLabel, endKm, vehiclePlate, month, customPurpose];
 const fixedPurposes = new Map([
     ["forest", "Waldarbeit"], ["grassland", "Grünlandarbeit"], ["work", "Fahrt zur Arbeit"]
 ]);
@@ -28,6 +30,7 @@ let cameraStream;
 let cameraRequest = 0;
 let state;
 let stored;
+let suggestedStart = "";
 
 function message(id, text, error = false)
 {
@@ -125,6 +128,30 @@ function place(endpoint)
         : coordinates(endpoint.gps);
 }
 
+function formatOdometer(value)
+{
+    return decimal.format(value).replaceAll(".", "");
+}
+
+function plateKey(value)
+{
+    return (value ?? "").trim().toUpperCase().replace(/[\s-]/g, "");
+}
+
+function suggestStart()
+{
+    if (!state || state.active || (startKm.value && startKm.value !== suggestedStart))
+    {
+        return;
+    }
+    const key = plateKey(vehiclePlate.value);
+    const last = state.trips.find(trip => plateKey(trip.vehiclePlate) === key &&
+        Number.isFinite(trip.odometerEnd));
+    suggestedStart = last ? formatOdometer(last.odometerEnd) : "";
+    startKm.value = suggestedStart;
+    byId("odometer-suggestion").hidden = !last;
+}
+
 function showHistory()
 {
     const records = selectedTrips();
@@ -136,8 +163,8 @@ function showHistory()
     {
         const row = document.createElement("li");
         const heading = document.createElement("strong");
-        heading.textContent = (fixedPurposes.get(trip.purpose) ?? trip.purposeLabel ?? "Fahrt") +
-            " · " + dateTime.format(new Date(trip.started));
+        heading.textContent = [fixedPurposes.get(trip.purpose) ?? trip.purposeLabel ?? "Fahrt",
+            trip.vehiclePlate, dateTime.format(new Date(trip.started))].filter(Boolean).join(" · ");
         const detail = document.createElement("span");
         detail.textContent = place(trip.start) + "\n→ " + place(trip.end);
         const kilometers = document.createElement("span");
@@ -176,6 +203,8 @@ function restoreForm()
     byId("end-position").hidden = true;
     byId("start-position").textContent = trip ? "Start · " + dateTime.format(new Date(trip.started)) +
         " · " + coordinates(trip.start.gps) : "";
+    suggestedStart = "";
+    byId("odometer-suggestion").hidden = true;
     if (trip)
     {
         purposeSelect.value = trip.purpose === "custom" ? "own:" + trip.purposeLabel : trip.purpose;
@@ -185,7 +214,13 @@ function restoreForm()
             customPurpose.value = trip.purposeLabel ?? "";
         }
         startLabel.value = trip.start.label;
-        startKm.value = trip.odometerStart === null ? "" : decimal.format(trip.odometerStart).replaceAll(".", "");
+        startKm.value = trip.odometerStart === null ? "" : formatOdometer(trip.odometerStart);
+        vehiclePlate.value = trip.vehiclePlate ?? "";
+    }
+    else
+    {
+        vehiclePlate.value = state.trips[0]?.vehiclePlate ?? "";
+        suggestStart();
     }
     manual.hidden = true;
     showCustomPurpose();
@@ -247,10 +282,20 @@ async function savePosition(withGps)
     const startText = startLabel.value.trim();
     captureInProgress = true;
     primary.disabled = manual.disabled = byId("discard").disabled = true;
+    for (const button of tachoscanButtons)
+    {
+        button.disabled = true;
+    }
     let gps;
     try
     {
         const purpose = readPurpose();
+        const plate = vehiclePlate.value.trim().replace(/\s+/g, " ").toUpperCase();
+        if (plate.length > 20)
+        {
+            vehiclePlate.focus();
+            throw new Error("Bitte gib ein Kennzeichen mit höchstens 20 Zeichen ein.");
+        }
         const savedPurposes = [...(state.savedPurposes ?? [])];
         if (purpose.purposeLabel && !savedPurposes.includes(purpose.purposeLabel))
         {
@@ -293,7 +338,8 @@ async function savePosition(withGps)
         const endpoint = {label, gps: gps ?? null};
         if (current)
         {
-            const trip = {...current, ...purpose, end: endpoint, ended: timestamp, odometerStart, odometerEnd,
+            const trip = {...current, ...purpose, vehiclePlate: plate || undefined,
+                end: endpoint, ended: timestamp, odometerStart, odometerEnd,
                 start: {...current.start, label: startText}};
             persist({...state, savedPurposes, active: null, trips: [trip, ...state.trips]});
             form.reset();
@@ -303,7 +349,8 @@ async function savePosition(withGps)
         {
             const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
                 value => value.toString(16).padStart(2, "0")).join("");
-            persist({...state, savedPurposes, active: {id, ...purpose, start: endpoint, started: timestamp, odometerStart}});
+            persist({...state, savedPurposes, active: {id, ...purpose, vehiclePlate: plate || undefined,
+                start: endpoint, started: timestamp, odometerStart}});
             message("trip-status", "Start gespeichert. Tippe am Ziel auf „Fahrt beenden“.");
         }
         restoreForm();
@@ -316,6 +363,10 @@ async function savePosition(withGps)
     {
         captureInProgress = false;
         primary.disabled = manual.disabled = byId("discard").disabled = false;
+        for (const button of tachoscanButtons)
+        {
+            button.disabled = false;
+        }
     }
 }
 
@@ -424,6 +475,11 @@ function restoreUpdateDraft()
             for (const field of updateFields)
             {
                 field.value = draft.fields[field.id] ?? field.value;
+            }
+            if (startKm.value !== suggestedStart)
+            {
+                suggestedStart = "";
+                byId("odometer-suggestion").hidden = true;
             }
             showCustomPurpose();
             showHistory();
@@ -580,9 +636,9 @@ function initOffline()
                 {
                     throw new Error("Die neue Version ist noch nicht vollständig verfügbar.");
                 }
-                if (captureInProgress)
+                if (captureInProgress || byId("odometer-dialog").open)
                 {
-                    throw new Error("Bitte warte, bis die Standortermittlung abgeschlossen ist.");
+                    throw new Error("Bitte schließe die Standortermittlung oder den Tacho-Scan vor dem Update ab.");
                 }
                 try
                 {
@@ -652,6 +708,15 @@ catch (error)
 }
 
 purposeSelect.addEventListener("change", showCustomPurpose);
+vehiclePlate.addEventListener("input", suggestStart);
+startKm.addEventListener("input", () =>
+{
+    if (startKm.value !== suggestedStart)
+    {
+        suggestedStart = "";
+        byId("odometer-suggestion").hidden = true;
+    }
+});
 form.addEventListener("submit", event =>
 {
     event.preventDefault();

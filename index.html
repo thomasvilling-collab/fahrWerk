@@ -4,14 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#172e24">
-  <meta name="fahrwerk-release" content="3">
+  <meta name="fahrwerk-release" content="4">
   <title>fahrWerk – Fahrtenbuch</title>
-  <link rel="stylesheet" href="style.css?v=3">
-  <link rel="manifest" href="manifest.webmanifest?v=3">
-  <link rel="icon" href="icon-192.png?v=3">
-  <link rel="apple-touch-icon" href="icon-180.png?v=3">
-  <script src="vendor/jsQR.js?v=3" defer></script>
-  <script src="app.js?v=3" defer></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="manifest" href="manifest.webmanifest?v=4">
+  <link rel="icon" href="icon-192.png?v=4">
+  <link rel="apple-touch-icon" href="icon-180.png?v=4">
+  <script src="vendor/jsQR.js?v=4" defer></script>
+  <script src="odometer.js?v=4" defer></script>
+  <script src="app.js?v=4" defer></script>
 </head>
 <body>
   <header>
@@ -38,14 +39,21 @@
           <label id="custom-purpose-label" hidden>Eigener Fahrtzweck
             <input id="custom-purpose" maxlength="80" placeholder="z. B. Material holen">
           </label>
+          <label>Kennzeichen <span class="optional">optional</span>
+            <input id="vehicle-plate" maxlength="20" placeholder="z. B. TUT AB 123" autocomplete="off" autocapitalize="characters" spellcheck="false">
+          </label>
         </div>
         <div class="fields">
           <label>Startort <span class="optional">optional bei GPS</span>
             <input id="start-label" maxlength="120" placeholder="z. B. Hof">
           </label>
           <label>Kilometerstand Start <span class="optional">optional</span>
-            <input id="odometer-start" inputmode="decimal" placeholder="km" maxlength="9">
+            <input id="odometer-start" inputmode="decimal" placeholder="km" maxlength="9" aria-describedby="odometer-suggestion">
           </label>
+          <div class="odometer-actions">
+            <button type="button" class="secondary" data-odometer-scan="odometer-start" aria-label="Tacho scannen – Start">Tacho scannen</button>
+            <span class="optional" id="odometer-suggestion" hidden>Letzter gespeicherter Endstand</span>
+          </div>
         </div>
         <p id="start-position" class="location" hidden></p>
         <div id="end-fields" hidden>
@@ -56,6 +64,9 @@
             <label>Kilometerstand Ziel <span class="optional">optional</span>
               <input id="odometer-end" inputmode="decimal" placeholder="km" maxlength="9">
             </label>
+            <div class="odometer-actions">
+              <button type="button" class="secondary" data-odometer-scan="odometer-end" aria-label="Tacho scannen – Ziel">Tacho scannen</button>
+            </div>
           </div>
           <p id="end-position" class="location" hidden></p>
         </div>
@@ -92,7 +103,7 @@
       <p id="send-status" class="status" role="status"></p>
     </section>
     <footer>
-      <span>fahrWerk <span id="app-version">1.0.2</span></span>
+      <span>fahrWerk <span id="app-version">1.1.0</span></span>
       <div class="update-actions">
         <button type="button" id="check-update" class="secondary" hidden>Update anfordern</button>
         <button type="button" id="apply-update" hidden>Neue Version installieren</button>
@@ -100,5 +111,23 @@
       <p class="status" id="update-status" role="status"></p>
     </footer>
   </main>
+  <dialog id="odometer-dialog" aria-labelledby="odometer-heading">
+    <h2 id="odometer-heading">Tacho scannen</h2>
+    <p class="hint">Fotografiere möglichst nur den Gesamtkilometerstand.</p>
+    <input type="file" id="odometer-photo" accept="image/*" capture="environment" hidden>
+    <button type="button" class="secondary" id="odometer-take-photo">Foto aufnehmen</button>
+    <img id="odometer-preview" alt="Aufnahme des Tachos" hidden>
+    <p class="status" id="odometer-status" role="status"></p>
+    <div class="actions" id="odometer-candidates" hidden></div>
+    <form id="odometer-review">
+      <label>Kilometerstand (km)
+        <input id="odometer-value" inputmode="decimal" maxlength="9" placeholder="km">
+      </label>
+      <div class="actions">
+        <button type="submit" id="odometer-confirm" disabled>Kilometerstand übernehmen</button>
+        <button type="button" class="secondary" id="odometer-cancel">Abbrechen</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

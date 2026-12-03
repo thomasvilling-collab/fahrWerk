@@ -8,6 +8,8 @@ Installierbares Fahrtenbuch für Wald- und Grünlandarbeit. fahrWerk speichert F
 2. Öffne fahrWerk einmal mit Internetverbindung. Sobald **Offline bereit** erscheint, funktioniert der Start der App auch ohne Internet.
 3. Wähle einen Fahrtzweck und tippe auf **Fahrt starten**. Tippe am Ziel auf **Fahrt beenden**. Wenn kein Standort verfügbar ist, kannst du den Ort von Hand eingeben.
 
+Mit **Tacho scannen** kannst du den Gesamtkilometerstand fotografieren und den Vorschlag prüfen oder korrigieren. Die App lädt die Texterkennung beim Einrichten des Offline-Modus. Sie verarbeitet Fotos auf dem Gerät. Wenn du ein Kennzeichen angibst, schlägt fahrWerk bei der nächsten Fahrt den letzten gespeicherten Endstand für dieses Kennzeichen vor.
+
 ## Fahrten an BelegWerk übergeben
 
 Öffne in der Windows-App **Fahrtenbuch → Fahrten per WLAN empfangen**. Wähle den Zeitraum in fahrWerk, scanne den QR-Code und tippe auf **Fahrten per WLAN senden**. Beide Geräte müssen im selben WLAN sein. Die Übertragung läuft direkt zwischen den Geräten.

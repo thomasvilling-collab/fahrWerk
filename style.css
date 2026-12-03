@@ -1,4 +1,4 @@
-/* fahrwerk-release: 3
+/* fahrwerk-release: 4
 */
 :root {
   color-scheme: light;
@@ -30,6 +30,8 @@ label, #address-label { color: var(--text); font-weight: 650; }
 .fields label { min-width: 0; font-size: .9rem; display: flex; flex-direction: column; }
 .fields label :is(input, select) { margin-top: auto; }
 .fields .optional { padding-bottom: 4px; }
+.odometer-actions { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.odometer-actions button { padding-inline: 8px; max-width: 100%; }
 .optional { display: inline-block; font-size: .74rem; color: var(--muted); font-weight: 500; }
 button, input, select { min-height: 46px; font: inherit; border: 1px solid var(--border); border-radius: 10px; }
 input, select { width: 100%; padding: 8px 10px; color: var(--text); background: #fbfcfa; }
@@ -57,3 +59,16 @@ footer { flex-wrap: wrap; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #update-status { flex-basis: 100%; margin-top: 0; }
 #update-status:empty { display: none; }
+#odometer-dialog {
+  width: min(460px, calc(100% - 24px));
+  max-height: 90dvh;
+  padding: clamp(14px, 4vw, 22px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--text);
+}
+#odometer-dialog::backdrop { background: #172e2470; }
+#odometer-preview { display: block; max-width: 100%; max-height: 30dvh; margin: 10px auto; border-radius: 8px; }
+#odometer-review { margin-top: 12px; }
+#odometer-candidates button[aria-pressed="true"] { border-color: var(--green); background: #dcebd8; }
