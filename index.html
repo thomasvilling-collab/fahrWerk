@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172e24">
+  <title>fahrWerk – Fahrtenbuch</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-180.png">
+  <script src="vendor/jsQR.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand"><span class="mark" aria-hidden="true">fW</span><strong>fahrWerk</strong></div>
+      <span id="offline-status" role="status">Offline-Speicher wird vorbereitet …</span>
+    </div>
+  </header>
+  <main>
+    <h1>Fahrtenbuch</h1>
+    <section class="card" aria-labelledby="entry-heading">
+      <h2 id="entry-heading">Neue Fahrt</h2>
+      <form id="trip-form">
+        <fieldset>
+          <legend>Fahrtzweck</legend>
+          <div class="purpose">
+            <label><input type="radio" name="purpose" value="forest" checked><span>Waldarbeit</span></label>
+            <label><input type="radio" name="purpose" value="grassland"><span>Grünlandarbeit</span></label>
+          </div>
+        </fieldset>
+        <div class="fields">
+          <label>Startort <span class="optional">optional bei GPS</span>
+            <input id="start-label" maxlength="120" placeholder="z. B. Hof">
+          </label>
+          <label>Kilometerstand Start <span class="optional">optional</span>
+            <input id="odometer-start" inputmode="decimal" placeholder="km" maxlength="9">
+          </label>
+        </div>
+        <p id="start-position" class="location" hidden></p>
+        <div id="end-fields" hidden>
+          <div class="fields">
+            <label>Zielort <span class="optional">optional bei GPS</span>
+              <input id="end-label" maxlength="120" placeholder="z. B. Waldweg Nord">
+            </label>
+            <label>Kilometerstand Ziel <span class="optional">optional</span>
+              <input id="odometer-end" inputmode="decimal" placeholder="km" maxlength="9">
+            </label>
+          </div>
+          <p id="end-position" class="location" hidden></p>
+        </div>
+        <div class="actions">
+          <button type="submit" id="trip-action">Fahrt starten</button>
+          <button type="button" class="secondary" id="use-label" hidden>Ort ohne GPS übernehmen</button>
+          <button type="button" class="secondary" id="discard" hidden>Fahrt verwerfen</button>
+        </div>
+        <p id="trip-status" class="status" role="status"></p>
+      </form>
+    </section>
+    <section class="card" aria-labelledby="history-heading">
+      <div class="section-title">
+        <h2 id="history-heading">Gespeicherte Fahrten</h2>
+        <label class="period">Zeitraum <input type="month" id="month"></label>
+      </div>
+      <p class="status" id="history-status"></p>
+      <ul id="trip-list"></ul>
+    </section>
+    <section class="card" aria-labelledby="send-heading">
+      <h2 id="send-heading">An BelegWerk senden</h2>
+      <p class="hint">Öffne in BelegWerk <strong>Fahrtenbuch → Fahrten per WLAN empfangen</strong>. Beide Geräte müssen im selben WLAN sein.</p>
+      <div class="actions">
+        <button type="button" id="camera-start" class="secondary">QR-Code scannen</button>
+        <button type="button" id="json-export" class="secondary">JSON speichern</button>
+      </div>
+      <div id="camera-panel" hidden>
+        <video id="camera" autoplay playsinline muted></video>
+        <button type="button" id="camera-stop" class="secondary">Kamera schließen</button>
+      </div>
+      <label id="address-label" for="receiver">WLAN-Adresse <span class="optional">alternativ einfügen</span></label>
+      <input id="receiver" type="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button type="button" id="send-button">Fahrten per WLAN senden</button>
+      <p id="send-status" class="status" role="status"></p>
+    </section>
+    <footer><span>fahrWerk <span id="app-version">1.0.0</span></span><button type="button" id="apply-update" class="secondary" hidden>Neue Version installieren</button></footer>
+  </main>
+</body>
+</html>

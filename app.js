@@ -1,0 +1,490 @@
+"use strict";
+
+const byId = id => document.getElementById(id);
+const storageKey = "fahrwerk.fahrten.v1";
+const transferFormat = "fahrWerk-Fahrten";
+const form = byId("trip-form");
+const primary = byId("trip-action");
+const manual = byId("use-label");
+const startLabel = byId("start-label");
+const endLabel = byId("end-label");
+const startKm = byId("odometer-start");
+const endKm = byId("odometer-end");
+const month = byId("month");
+const receiver = byId("receiver");
+const video = byId("camera");
+const dateTime = new Intl.DateTimeFormat("de-DE", {dateStyle: "medium", timeStyle: "short"});
+const decimal = new Intl.NumberFormat("de-DE", {maximumFractionDigits: 1});
+let captureInProgress = false;
+let cameraStream;
+let cameraRequest = 0;
+let state;
+let stored;
+
+function message(id, text, error = false)
+{
+    const node = byId(id);
+    node.classList.toggle("error", error);
+    node.textContent = text;
+}
+
+function load()
+{
+    stored = localStorage.getItem(storageKey);
+    const record = stored === null ? {trips: [], active: null} : JSON.parse(stored);
+    if (!Array.isArray(record?.trips) || !(record.active === null || typeof record.active?.id === "string"))
+    {
+        throw new Error("Die gespeicherten Fahrten konnten nicht gelesen werden.");
+    }
+    return record;
+}
+
+function persist(next)
+{
+    if (localStorage.getItem(storageKey) !== stored)
+    {
+        throw new Error("Ein anderes fahrWerk-Fenster hat Fahrten geändert. Bitte öffne die App erneut.");
+    }
+    const serialized = JSON.stringify(next);
+    localStorage.setItem(storageKey, serialized);
+    stored = serialized;
+    state = next;
+}
+
+function localMonth(date)
+{
+    return date.getFullYear() + "-" + String(date.getMonth() + 1).padStart(2, "0");
+}
+
+function selectedTrips()
+{
+    return state.trips.filter(trip => !month.value || localMonth(new Date(trip.started)) === month.value);
+}
+
+function coordinates(position)
+{
+    return position ? position.lat.toFixed(5) + " / " + position.lon.toFixed(5) + " (±" +
+        Math.round(position.accuracy) + " m)" : "manuell eingetragen";
+}
+
+function place(endpoint)
+{
+    return endpoint.label ? endpoint.label + (endpoint.gps ? " · " + coordinates(endpoint.gps) : "")
+        : coordinates(endpoint.gps);
+}
+
+function showHistory()
+{
+    const records = selectedTrips();
+    const list = byId("trip-list");
+    list.replaceChildren();
+    let distance = 0;
+    let known = 0;
+    for (const trip of records.slice(0, 60))
+    {
+        const row = document.createElement("li");
+        const heading = document.createElement("strong");
+        heading.textContent = (trip.purpose === "forest" ? "Waldarbeit" : "Grünlandarbeit") +
+            " · " + dateTime.format(new Date(trip.started));
+        const detail = document.createElement("span");
+        detail.textContent = place(trip.start) + "\n→ " + place(trip.end);
+        const kilometers = document.createElement("span");
+        if (trip.odometerStart !== null && trip.odometerEnd !== null)
+        {
+            kilometers.textContent = decimal.format(trip.odometerEnd - trip.odometerStart) + " km";
+        }
+        row.append(heading, detail, kilometers);
+        list.append(row);
+    }
+    for (const trip of records)
+    {
+        if (trip.odometerStart !== null && trip.odometerEnd !== null)
+        {
+            distance += trip.odometerEnd - trip.odometerStart;
+            known++;
+        }
+    }
+    const count = records.length;
+    message("history-status", count === 0 ? "In diesem Zeitraum sind keine Fahrten gespeichert."
+        : count + (count === 1 ? " Fahrt" : " Fahrten") +
+            (known ? " · " + decimal.format(distance) + " km erfasst" : "") +
+            (count > 60 ? " · Anzeige der letzten 60" : ""));
+    byId("send-button").disabled = byId("json-export").disabled = count === 0;
+}
+
+function restoreForm()
+{
+    const trip = state.active;
+    byId("entry-heading").textContent = trip ? "Laufende Fahrt" : "Neue Fahrt";
+    primary.textContent = trip ? "Fahrt beenden" : "Fahrt starten";
+    byId("end-fields").hidden = !trip;
+    byId("discard").hidden = !trip;
+    byId("start-position").hidden = !trip;
+    byId("end-position").hidden = true;
+    byId("start-position").textContent = trip ? "Start · " + dateTime.format(new Date(trip.started)) +
+        " · " + coordinates(trip.start.gps) : "";
+    if (trip)
+    {
+        form.elements.purpose.value = trip.purpose;
+        startLabel.value = trip.start.label;
+        startKm.value = trip.odometerStart === null ? "" : decimal.format(trip.odometerStart).replaceAll(".", "");
+    }
+    manual.hidden = true;
+    showHistory();
+}
+
+function readOdometer(input)
+{
+    const value = input.value.trim().replace(",", ".");
+    if (!value)
+    {
+        return null;
+    }
+    const number = Number(value);
+    if (!/^\d{1,7}(?:\.\d)?$/.test(value) || number > 3000000)
+    {
+        input.focus();
+        throw new Error("Bitte gib einen Kilometerstand mit höchstens einer Nachkommastelle ein.");
+    }
+    return number;
+}
+
+function geolocation()
+{
+    return new Promise((resolve, reject) =>
+    {
+        if (!navigator.geolocation)
+        {
+            reject(new Error("Standortzugriff ist hier nicht verfügbar."));
+            return;
+        }
+        navigator.geolocation.getCurrentPosition(({coords}) =>
+        {
+            if (!Number.isFinite(coords.latitude) || !Number.isFinite(coords.longitude) ||
+                !Number.isFinite(coords.accuracy) || coords.accuracy > 100000)
+            {
+                reject(new Error("Das iPhone konnte keinen brauchbaren Standort bestimmen."));
+                return;
+            }
+            resolve({lat: Number(coords.latitude.toFixed(6)), lon: Number(coords.longitude.toFixed(6)),
+                accuracy: Math.round(coords.accuracy)});
+        }, error =>
+        {
+            reject(new Error(error.code === 1 ? "Der Standortzugriff ist nicht erlaubt."
+                : "Der Standort konnte gerade nicht bestimmt werden."));
+        }, {enableHighAccuracy: true, maximumAge: 0, timeout: 8500});
+    });
+}
+
+async function savePosition(withGps)
+{
+    if (captureInProgress || !state)
+    {
+        return;
+    }
+    const current = state.active;
+    const timestamp = new Date().toISOString();
+    const label = (current ? endLabel : startLabel).value.trim();
+    const startText = startLabel.value.trim();
+    const purpose = form.elements.purpose.value;
+    captureInProgress = true;
+    primary.disabled = manual.disabled = byId("discard").disabled = true;
+    let gps;
+    try
+    {
+        const odometerStart = readOdometer(startKm);
+        const odometerEnd = current ? readOdometer(endKm) : null;
+        if (odometerStart !== null && odometerEnd !== null && odometerEnd < odometerStart)
+        {
+            endKm.focus();
+            throw new Error("Der Kilometerstand am Ziel muss mindestens dem Startwert entsprechen.");
+        }
+        if (current && !current.start.gps && !startText)
+        {
+            startLabel.focus();
+            throw new Error("Bitte den manuell erfassten Startort wieder eintragen.");
+        }
+        if (current && timestamp < current.started)
+        {
+            throw new Error("Die Endzeit liegt vor der Startzeit. Bitte die Uhrzeit des Geräts prüfen.");
+        }
+        if (withGps)
+        {
+            message("trip-status", "Standort wird ermittelt …");
+            try
+            {
+                gps = await geolocation();
+            }
+            catch (error)
+            {
+                manual.hidden = false;
+                throw new Error(error.message + " Versuche es erneut oder gib den Ort von Hand ein.");
+            }
+        }
+        else if (!label)
+        {
+            (current ? endLabel : startLabel).focus();
+            throw new Error("Bitte zuerst den Ort eintragen.");
+        }
+        const endpoint = {label, gps: gps ?? null};
+        if (current)
+        {
+            const trip = {...current, purpose, end: endpoint, ended: timestamp, odometerStart, odometerEnd,
+                start: {...current.start, label: startText}};
+            persist({active: null, trips: [trip, ...state.trips]});
+            form.reset();
+            message("trip-status", "Fahrt auf diesem Gerät gespeichert.");
+        }
+        else
+        {
+            const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+                value => value.toString(16).padStart(2, "0")).join("");
+            persist({...state, active: {id, purpose, start: endpoint, started: timestamp, odometerStart}});
+            message("trip-status", "Start gespeichert. Tippe am Ziel auf „Fahrt beenden“.");
+        }
+        restoreForm();
+    }
+    catch (error)
+    {
+        message("trip-status", error.message, true);
+    }
+    finally
+    {
+        captureInProgress = false;
+        primary.disabled = manual.disabled = byId("discard").disabled = false;
+    }
+}
+
+function transferFile()
+{
+    return JSON.stringify({format: transferFormat, version: 1, trips: selectedTrips()});
+}
+
+function pairingUrl(value)
+{
+    try
+    {
+        const url = new URL(value.trim());
+        const ip = url.hostname.split(".").map(Number);
+        const local = ip.length === 4 && ip.every(part => Number.isInteger(part) && part >= 0 && part <= 255) &&
+            (ip[0] === 10 || (ip[0] === 172 && ip[1] >= 16 && ip[1] <= 31) ||
+             (ip[0] === 192 && ip[1] === 168));
+        if (local && url.protocol === "http:" && url.port && url.pathname === "/fahrten" &&
+            !url.username && !url.password && !url.hash && [...url.searchParams.keys()].length === 1 &&
+            /^[a-f0-9]{16}$/i.test(url.searchParams.get("code") ?? ""))
+        {
+            return url;
+        }
+    }
+    catch (error)
+    {
+        // A pasted address is optional until the transfer is started.
+    }
+    return null;
+}
+
+function stopCamera()
+{
+    cameraRequest++;
+    cameraStream?.getTracks().forEach(track => track.stop());
+    cameraStream = undefined;
+    video.srcObject = null;
+    byId("camera-panel").hidden = true;
+}
+
+async function scan()
+{
+    stopCamera();
+    const request = cameraRequest;
+    byId("camera-panel").hidden = false;
+    message("send-status", "Richte die Kamera auf den QR-Code in BelegWerk.");
+    try
+    {
+        const stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: "environment"}},
+            audio: false});
+        if (request !== cameraRequest)
+        {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
+        cameraStream = stream;
+        video.srcObject = cameraStream;
+        await video.play();
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d", {willReadFrequently: true});
+        const frame = () =>
+        {
+            if (request !== cameraRequest)
+            {
+                return;
+            }
+            if (video.videoWidth > 0)
+            {
+                canvas.width = Math.min(640, video.videoWidth);
+                canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth);
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const result = jsQR(data.data, canvas.width, canvas.height);
+                const address = result && pairingUrl(result.data);
+                if (address)
+                {
+                    receiver.value = address.href;
+                    stopCamera();
+                    message("send-status", "BelegWerk erkannt. Wähle „Fahrten per WLAN senden“.");
+                    return;
+                }
+            }
+            setTimeout(frame, 180);
+        };
+        frame();
+    }
+    catch (error)
+    {
+        if (request === cameraRequest)
+        {
+            stopCamera();
+            message("send-status", "Die Kamera konnte nicht geöffnet werden. Du kannst die WLAN-Adresse einfügen.", true);
+        }
+    }
+}
+
+function initOffline()
+{
+    const status = byId("offline-status");
+    if (!("serviceWorker" in navigator))
+    {
+        status.textContent = "Offline-Start hier nicht verfügbar";
+        return;
+    }
+    const serviceWorker = navigator.serviceWorker;
+    let installingUpdate = false;
+    serviceWorker.addEventListener("controllerchange", () =>
+    {
+        if (installingUpdate)
+        {
+            location.reload();
+        }
+        else
+        {
+            status.textContent = "Offline bereit";
+        }
+    });
+    serviceWorker.register("service-worker.js", {updateViaCache: "none"}).then(registration =>
+    {
+        const update = byId("apply-update");
+        const showUpdate = () =>
+        {
+            update.hidden = !registration.waiting || !serviceWorker.controller;
+        };
+        registration.addEventListener("updatefound", () =>
+        {
+            registration.installing?.addEventListener("statechange", showUpdate);
+        });
+        update.addEventListener("click", () =>
+        {
+            if (captureInProgress || state?.active)
+            {
+                message("trip-status", "Bitte beende die laufende Fahrt vor dem Update.");
+                return;
+            }
+            if (registration.waiting)
+            {
+                installingUpdate = true;
+                stopCamera();
+                registration.waiting.postMessage("activate");
+            }
+        });
+        showUpdate();
+        if (serviceWorker.controller)
+        {
+            status.textContent = "Offline bereit";
+        }
+    }).catch(() =>
+    {
+        status.textContent = "Offline-Start noch nicht eingerichtet";
+    });
+}
+
+try
+{
+    state = load();
+    month.value = localMonth(new Date());
+    restoreForm();
+}
+catch (error)
+{
+    primary.disabled = byId("send-button").disabled = byId("json-export").disabled = true;
+    message("trip-status", "Der Gerätespeicher ist nicht verfügbar oder die gespeicherten Fahrten konnten nicht gelesen werden.", true);
+}
+
+form.addEventListener("submit", event =>
+{
+    event.preventDefault();
+    savePosition(true);
+});
+manual.addEventListener("click", () => savePosition(false));
+byId("discard").addEventListener("click", () =>
+{
+    if (!state?.active || !confirm("Die laufende Fahrt verwerfen?"))
+    {
+        return;
+    }
+    try
+    {
+        persist({...state, active: null});
+        form.reset();
+        restoreForm();
+        message("trip-status", "Laufende Fahrt verworfen.");
+    }
+    catch (error)
+    {
+        message("trip-status", error.message, true);
+    }
+});
+month.addEventListener("change", () =>
+{
+    if (state)
+    {
+        showHistory();
+    }
+});
+byId("camera-start").addEventListener("click", scan);
+byId("camera-stop").addEventListener("click", stopCamera);
+window.addEventListener("pagehide", stopCamera);
+byId("send-button").addEventListener("click", () =>
+{
+    const url = pairingUrl(receiver.value);
+    if (!url)
+    {
+        receiver.focus();
+        message("send-status", "Bitte einen gültigen QR-Code oder die WLAN-Adresse aus BelegWerk verwenden.", true);
+        return;
+    }
+    const data = transferFile();
+    if (new TextEncoder().encode(data).length > 16000)
+    {
+        message("send-status", "Die Auswahl ist für eine WLAN-Übertragung zu groß. Wähle einen kleineren Zeitraum oder speichere JSON.", true);
+        return;
+    }
+    url.hash = new URLSearchParams({meldung: data}).toString();
+    const link = document.createElement("a");
+    link.href = url.href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    message("send-status", "BelegWerk bestätigt den Empfang auf der geöffneten Seite. Die Fahrten bleiben auf diesem Gerät gespeichert.");
+});
+byId("json-export").addEventListener("click", () =>
+{
+    const url = URL.createObjectURL(new Blob([transferFile()], {type: "application/json"}));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "fahrWerk-" + (month.value || "alle-Fahrten") + ".json";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+});
+initOffline();
