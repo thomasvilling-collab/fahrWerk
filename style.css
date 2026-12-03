@@ -1,4 +1,4 @@
-/* fahrwerk-release: 4
+/* fahrwerk-release: 5
 */
 :root {
   color-scheme: light;
@@ -51,6 +51,14 @@ button:disabled { opacity: .58; cursor: default; }
 .period { display: flex; flex-direction: column; font-size: .76rem; min-width: 0; }
 .section-title h2 { margin: 0; }
 .section-title { flex-wrap: wrap; }
+.page-title, .history-filters, .trip-row-heading { display: flex; align-items: center; gap: 8px; }
+.page-title, .trip-row-heading { justify-content: space-between; }
+.page-title, .history-filters { flex-wrap: wrap; }
+.history-filters { align-items: end; }
+.history-link { display: inline-flex; align-items: center; min-height: 46px; padding: 0 11px; border: 1px solid var(--border); border-radius: 10px; background: #edf4ec; color: var(--green); font-weight: 700; }
+.trip-row-heading > span { flex-shrink: 0; font-size: .9rem; font-weight: 650; color: var(--green); }
+#history-heading { scroll-margin-top: 12px; }
+#history-more { margin-top: 8px; }
 #trip-list { list-style: none; margin: 8px 0 0; padding: 0; overflow-wrap: anywhere; }
 #trip-list li { border-top: 1px solid #e3ebe3; padding: 10px 0; }
 #trip-list li > span { display: block; font-size: .87rem; color: var(--muted); white-space: pre-line; }
@@ -59,7 +67,12 @@ footer { flex-wrap: wrap; }
 .update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 #update-status { flex-basis: 100%; margin-top: 0; }
 #update-status:empty { display: none; }
-#odometer-dialog {
+#history-vehicle { max-width: 100%; }
+.trip-edit { margin-top: 6px; }
+#trip-list details { margin-top: 8px; color: var(--muted); font-size: .88rem; }
+#trip-list details li { border: 0; padding: 3px 0; }
+#correction-form > label { display: block; margin-bottom: 10px; }
+#correction-dialog, #odometer-dialog {
   width: min(460px, calc(100% - 24px));
   max-height: 90dvh;
   padding: clamp(14px, 4vw, 22px);
@@ -68,7 +81,7 @@ footer { flex-wrap: wrap; }
   background: var(--card);
   color: var(--text);
 }
-#odometer-dialog::backdrop { background: #172e2470; }
+#correction-dialog::backdrop, #odometer-dialog::backdrop { background: #172e2470; }
 #odometer-preview { display: block; max-width: 100%; max-height: 30dvh; margin: 10px auto; border-radius: 8px; }
 #odometer-review { margin-top: 12px; }
 #odometer-candidates button[aria-pressed="true"] { border-color: var(--green); background: #dcebd8; }

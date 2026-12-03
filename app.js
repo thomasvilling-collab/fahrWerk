@@ -1,4 +1,4 @@
-// fahrwerk-release: 4
+// fahrwerk-release: 5
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -15,9 +15,15 @@ const endKm = byId("odometer-end");
 const tachoscanButtons = document.querySelectorAll("[data-odometer-scan]");
 const vehiclePlate = byId("vehicle-plate");
 const month = byId("month");
+const historyVehicle = byId("history-vehicle");
+const correctionDialog = byId("correction-dialog");
+const correctionForm = byId("correction-form");
+let correctionTripId;
+const historyPageSize = 20;
+let historyLimit = historyPageSize;
 const purposeSelect = byId("purpose");
 const customPurpose = byId("custom-purpose");
-const updateFields = [startLabel, startKm, endLabel, endKm, vehiclePlate, month, customPurpose];
+const updateFields = [startLabel, startKm, endLabel, endKm, vehiclePlate, month, historyVehicle, customPurpose];
 const fixedPurposes = new Map([
     ["forest", "Waldarbeit"], ["grassland", "Grünlandarbeit"], ["work", "Fahrt zur Arbeit"]
 ]);
@@ -113,7 +119,31 @@ function readPurpose()
 
 function selectedTrips()
 {
-    return state.trips.filter(trip => !month.value || localMonth(new Date(trip.started)) === month.value);
+    return state.trips.filter(trip =>
+        (!month.value || localMonth(new Date(trip.started)) === month.value) &&
+        (!historyVehicle.value || historyVehicle.value === historyPlateKey(trip)));
+}
+
+function historyPlateKey(trip)
+{
+    return plateKey(trip.vehiclePlate) || ":none";
+}
+
+function refreshHistoryVehicles()
+{
+    const selected = historyVehicle.value;
+    const plates = new Map();
+    for (const trip of state.trips)
+    {
+        const key = historyPlateKey(trip);
+        if (!plates.has(key))
+            plates.set(key, key === ":none" ? "Ohne Kennzeichen" : trip.vehiclePlate);
+    }
+    const options = [...plates].sort((a, b) => a[1].localeCompare(b[1], "de"));
+    historyVehicle.replaceChildren(new Option("Alle Fahrzeuge", ""),
+        ...options.map(([key, label]) => new Option(label, key)));
+    historyVehicle.value = plates.has(selected) ? selected : "";
+    historyVehicle.disabled = plates.size === 0;
 }
 
 function coordinates(position)
@@ -154,30 +184,58 @@ function suggestStart()
 
 function showHistory()
 {
+    refreshHistoryVehicles();
     const records = selectedTrips();
     const list = byId("trip-list");
     list.replaceChildren();
     let distance = 0;
     let known = 0;
-    for (const trip of records.slice(0, 60))
+    for (const trip of records.slice(0, historyLimit))
     {
         const row = document.createElement("li");
+        const header = document.createElement("div");
+        header.className = "trip-row-heading";
         const heading = document.createElement("strong");
-        heading.textContent = [fixedPurposes.get(trip.purpose) ?? trip.purposeLabel ?? "Fahrt",
-            trip.vehiclePlate, dateTime.format(new Date(trip.started))].filter(Boolean).join(" · ");
-        const detail = document.createElement("span");
-        detail.textContent = place(trip.start) + "\n→ " + place(trip.end);
-        const kilometers = document.createElement("span");
-        if (trip.odometerStart !== null && trip.odometerEnd !== null)
+        heading.textContent = fixedPurposes.get(trip.purpose) ?? trip.purposeLabel ?? "Fahrt";
+        header.append(heading);
+        if (Number.isFinite(trip.odometerStart) && Number.isFinite(trip.odometerEnd))
         {
+            const kilometers = document.createElement("span");
             kilometers.textContent = decimal.format(trip.odometerEnd - trip.odometerStart) + " km";
+            header.append(kilometers);
         }
-        row.append(heading, detail, kilometers);
+        const date = document.createElement("span");
+        date.textContent = [dateTime.format(new Date(trip.started)), trip.vehiclePlate].filter(Boolean).join(" · ");
+        const detail = document.createElement("span");
+        detail.textContent = "Start: " + place(trip.start) + "\nZiel: " + place(trip.end);
+        row.append(header, date, detail);
+        const edit = document.createElement("button");
+        edit.type = "button";
+        edit.className = "secondary trip-edit";
+        edit.textContent = "Korrigieren";
+        edit.setAttribute("aria-label", "Fahrt vom " + date.textContent + " korrigieren");
+        edit.addEventListener("click", () => openCorrection(trip));
+        row.append(edit);
+        if (trip.corrections?.length)
+        {
+            const history = document.createElement("details");
+            const summary = document.createElement("summary");
+            summary.textContent = "Korrekturverlauf";
+            const entries = document.createElement("ul");
+            for (const correction of [...trip.corrections].reverse())
+            {
+                const item = document.createElement("li");
+                item.textContent = dateTime.format(new Date(correction.at)) + " · " + correction.summary;
+                entries.append(item);
+            }
+            history.append(summary, entries);
+            row.append(history);
+        }
         list.append(row);
     }
     for (const trip of records)
     {
-        if (trip.odometerStart !== null && trip.odometerEnd !== null)
+        if (Number.isFinite(trip.odometerStart) && Number.isFinite(trip.odometerEnd))
         {
             distance += trip.odometerEnd - trip.odometerStart;
             known++;
@@ -187,7 +245,9 @@ function showHistory()
     message("history-status", count === 0 ? "In diesem Zeitraum sind keine Fahrten gespeichert."
         : count + (count === 1 ? " Fahrt" : " Fahrten") +
             (known ? " · " + decimal.format(distance) + " km erfasst" : "") +
-            (count > 60 ? " · Anzeige der letzten 60" : ""));
+            (count > historyLimit ? " · " + historyLimit + " angezeigt" : ""));
+    byId("history-more").hidden = count <= historyLimit;
+    byId("history-all").disabled = !month.value;
     byId("send-button").disabled = byId("json-export").disabled = count === 0;
 }
 
@@ -372,7 +432,119 @@ async function savePosition(withGps)
 
 function transferFile()
 {
-    return JSON.stringify({format: transferFormat, version: 1, trips: selectedTrips()});
+    const trips = selectedTrips().map(({corrections, ...trip}) => trip);
+    return JSON.stringify({format: transferFormat, version: 1, trips});
+}
+
+function openCorrection(trip)
+{
+    correctionTripId = trip.id;
+    byId("correction-date").textContent = dateTime.format(new Date(trip.started));
+    byId("correction-plate").value = trip.vehiclePlate ?? "";
+    byId("correction-start").value = Number.isFinite(trip.odometerStart) ? formatOdometer(trip.odometerStart) : "";
+    byId("correction-end").value = Number.isFinite(trip.odometerEnd) ? formatOdometer(trip.odometerEnd) : "";
+    message("correction-status", "");
+    correctionDialog.showModal();
+}
+
+function saveCorrection(event)
+{
+    event.preventDefault();
+    try
+    {
+        const index = state.trips.findIndex(trip => trip.id === correctionTripId);
+        if (index < 0)
+            throw new Error("Die Fahrt wurde nicht gefunden.");
+        const trip = state.trips[index];
+        const plate = byId("correction-plate").value.trim().replace(/\s+/g, " ").toUpperCase();
+        if (plate.length > 20)
+            throw new Error("Bitte gib ein Kennzeichen mit höchstens 20 Zeichen ein.");
+        const odometerStart = readOdometer(byId("correction-start"));
+        const odometerEnd = readOdometer(byId("correction-end"));
+        if (odometerStart !== null && odometerEnd !== null && odometerEnd < odometerStart)
+        {
+            byId("correction-end").focus();
+            throw new Error("Der Kilometerstand am Ziel muss mindestens dem Startwert entsprechen.");
+        }
+        const changes = [
+            ["Kennzeichen", trip.vehiclePlate ?? "", plate],
+            ["Tacho Start", trip.odometerStart ?? null, odometerStart],
+            ["Tacho Ziel", trip.odometerEnd ?? null, odometerEnd]
+        ].filter(([, before, after]) => before !== after);
+        if (changes.length)
+        {
+            const displayValue = value => typeof value === "number" ? decimal.format(value) + " km" : value || "leer";
+            const summary = changes.map(([field, before, after]) =>
+                field + " " + displayValue(before) + " → " + displayValue(after)).join(" · ");
+            const corrections = [...(trip.corrections ?? []), {at: new Date().toISOString(), summary}];
+            const trips = [...state.trips];
+            trips[index] = {...trip, vehiclePlate: plate || undefined, odometerStart, odometerEnd, corrections};
+            persist({...state, trips});
+            showHistory();
+            suggestStart();
+        }
+        correctionDialog.close();
+        byId("history-heading").focus();
+    }
+    catch (error)
+    {
+        message("correction-status", error.message, true);
+    }
+}
+
+function backupTrips(text)
+{
+    const data = JSON.parse(text);
+    if (data?.format !== transferFormat || data.version !== 1 || !Array.isArray(data.trips))
+        throw new Error("Bitte eine fahrWerk-JSON-Sicherung auswählen.");
+
+    const validDate = value => typeof value === "string" && Number.isFinite(Date.parse(value));
+    const validOdometer = value => value == null || (Number.isFinite(value) && value >= 0 && value <= 3000000 &&
+        Math.abs(value * 10 - Math.round(value * 10)) < 1e-7);
+    const validEndpoint = value => value && typeof value.label === "string" && value.label.length <= 120 &&
+        (value.gps == null ? Boolean(value.label.trim()) : Number.isFinite(value.gps.lat) &&
+            Math.abs(value.gps.lat) <= 90 && Number.isFinite(value.gps.lon) && Math.abs(value.gps.lon) <= 180 &&
+            Number.isFinite(value.gps.accuracy) && value.gps.accuracy >= 0);
+    for (const trip of data.trips)
+    {
+        if (typeof trip?.id !== "string" || !trip.id || trip.id.length > 80 ||
+            !validDate(trip.started) || !validDate(trip.ended) || Date.parse(trip.ended) < Date.parse(trip.started) ||
+            !validEndpoint(trip.start) || !validEndpoint(trip.end) ||
+            (trip.vehiclePlate != null && (typeof trip.vehiclePlate !== "string" || trip.vehiclePlate.length > 20)) ||
+            !(fixedPurposes.has(trip.purpose) || (trip.purpose === "custom" && typeof trip.purposeLabel === "string" &&
+                trip.purposeLabel.trim() && trip.purposeLabel.length <= 80)) ||
+            !validOdometer(trip.odometerStart) || !validOdometer(trip.odometerEnd) ||
+            (trip.odometerStart != null && trip.odometerEnd != null && trip.odometerEnd < trip.odometerStart) ||
+            (trip.corrections !== undefined && (!Array.isArray(trip.corrections) || trip.corrections.some(item =>
+                !validDate(item?.at) || typeof item.summary !== "string" || item.summary.length > 500))))
+            throw new Error("Die Sicherung enthält ungültige Fahrtdaten. Es wurden keine Fahrten übernommen.");
+    }
+    return data.trips;
+}
+
+function restoreBackup(records)
+{
+    const ids = new Set(state.trips.map(trip => trip.id));
+    if (state.active)
+        ids.add(state.active.id);
+    const imported = records.filter(trip =>
+    {
+        if (ids.has(trip.id))
+            return false;
+        ids.add(trip.id);
+        return true;
+    });
+    if (imported.length)
+    {
+        const trips = [...state.trips, ...imported].sort((a,b) => Date.parse(b.started) - Date.parse(a.started));
+        const savedPurposes = [...new Set([...(state.savedPurposes ?? []),
+            ...imported.filter(trip => trip.purpose === "custom").map(trip => trip.purposeLabel)])];
+        persist({...state, trips, savedPurposes});
+        refreshPurposes();
+        showHistory();
+        suggestStart();
+    }
+    return {added: imported.length, existing: records.length - imported.length};
 }
 
 function pairingUrl(value)
@@ -636,7 +808,7 @@ function initOffline()
                 {
                     throw new Error("Die neue Version ist noch nicht vollständig verfügbar.");
                 }
-                if (captureInProgress || byId("odometer-dialog").open)
+                if (captureInProgress || byId("odometer-dialog").open || correctionDialog.open)
                 {
                     throw new Error("Bitte schließe die Standortermittlung oder den Tacho-Scan vor dem Update ab.");
                 }
@@ -741,11 +913,54 @@ byId("discard").addEventListener("click", () =>
         message("trip-status", error.message, true);
     }
 });
-month.addEventListener("change", () =>
+byId("history-all").addEventListener("click", () =>
 {
+    month.value = "";
+    month.dispatchEvent(new Event("change"));
+    month.focus();
+});
+byId("history-more").addEventListener("click", () =>
+{
+    const firstNewRow = historyLimit;
+    historyLimit += historyPageSize;
+    showHistory();
+    const row = byId("trip-list").children[firstNewRow];
+    if (row)
+    {
+        row.tabIndex = -1;
+        row.focus();
+    }
+});
+function refreshHistoryFilter()
+{
+    historyLimit = historyPageSize;
     if (state)
     {
         showHistory();
+    }
+}
+month.addEventListener("change", refreshHistoryFilter);
+historyVehicle.addEventListener("change", refreshHistoryFilter);
+correctionForm.addEventListener("submit", saveCorrection);
+byId("correction-cancel").addEventListener("click", () => correctionDialog.close());
+const backupFile = byId("json-restore-file");
+byId("json-restore").addEventListener("click", () => backupFile.click());
+backupFile.addEventListener("change", async () =>
+{
+    const file = backupFile.files[0];
+    backupFile.value = "";
+    if (!file || !state)
+        return;
+    try
+    {
+        if (file.size > 10 * 1024 * 1024)
+            throw new Error("Die JSON-Datei darf höchstens 10 MB groß sein.");
+        const {added, existing} = restoreBackup(backupTrips(await file.text()));
+        message("send-status", added + " übernommen · " + existing + " bereits vorhanden");
+    }
+    catch (error)
+    {
+        message("send-status", error instanceof SyntaxError ? "Die Datei enthält kein gültiges JSON." : error.message, true);
     }
 });
 byId("camera-start").addEventListener("click", scan);
@@ -778,13 +993,24 @@ byId("send-button").addEventListener("click", () =>
 });
 byId("json-export").addEventListener("click", () =>
 {
-    const url = URL.createObjectURL(new Blob([transferFile()], {type: "application/json"}));
+    downloadBackup(selectedTrips(), month.value || "Auswahl");
+});
+byId("json-backup").addEventListener("click", () =>
+{
+    if (state)
+        downloadBackup(state.trips, "alle-Fahrten");
+});
+
+function downloadBackup(trips, suffix)
+{
+    const data = JSON.stringify({format: transferFormat, version: 1, trips});
+    const url = URL.createObjectURL(new Blob([data], {type: "application/json"}));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "fahrWerk-" + (month.value || "alle-Fahrten") + ".json";
+    link.download = "fahrWerk-" + suffix + ".json";
     document.body.append(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
-});
+}
 initOffline();

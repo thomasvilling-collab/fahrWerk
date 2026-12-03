@@ -1,6 +1,6 @@
 "use strict";
 
-const release = 4;
+const release = 5;
 const cachePrefix = "fahrwerk-offline-v";
 const current = cachePrefix + release;
 const root = new URL(self.registration.scope);
