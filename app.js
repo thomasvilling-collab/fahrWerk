@@ -1,4 +1,4 @@
-// fahrwerk-release: 5
+// fahrwerk-release: 6
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -18,6 +18,8 @@ const month = byId("month");
 const historyVehicle = byId("history-vehicle");
 const correctionDialog = byId("correction-dialog");
 const correctionForm = byId("correction-form");
+const correctionPurposeSelect = byId("correction-purpose");
+const correctionCustomPurpose = byId("correction-custom-purpose");
 let correctionTripId;
 const historyPageSize = 20;
 let historyLimit = historyPageSize;
@@ -81,7 +83,7 @@ function showCustomPurpose()
 function refreshPurposes()
 {
     const saved = state.savedPurposes ?? [];
-    const group = byId("saved-purposes");
+    const group = purposeSelect.querySelector("optgroup");
     const selected = purposeSelect.value;
     group.replaceChildren(...saved.map(label => new Option(label, "own:" + label)));
     group.hidden = saved.length === 0;
@@ -92,17 +94,17 @@ function refreshPurposes()
     }
 }
 
-function readPurpose()
+function readPurpose(select, input)
 {
-    const value = purposeSelect.value;
+    const value = select.value;
     if (fixedPurposes.has(value))
     {
         return {purpose: value, purposeLabel: undefined};
     }
-    let label = (value === "custom" ? customPurpose.value : value.slice("own:".length)).trim();
+    let label = (value === "custom" ? input.value : value.slice("own:".length)).trim();
     if (!label || label.length > 80)
     {
-        customPurpose.focus();
+        input.focus();
         throw new Error("Bitte gib einen eigenen Fahrtzweck mit bis zu 80 Zeichen ein.");
     }
     const key = label.toLocaleLowerCase("de");
@@ -115,6 +117,21 @@ function readPurpose()
     }
     label = state.savedPurposes?.find(name => name.toLocaleLowerCase("de") === key) ?? label;
     return {purpose: "custom", purposeLabel: label};
+}
+
+function savedPurposesWith(purpose)
+{
+    const savedPurposes = [...(state.savedPurposes ?? [])];
+    if (purpose.purposeLabel && !savedPurposes.includes(purpose.purposeLabel))
+    {
+        savedPurposes.push(purpose.purposeLabel);
+    }
+    return savedPurposes;
+}
+
+function purposeTitle(trip)
+{
+    return fixedPurposes.get(trip.purpose) ?? trip.purposeLabel ?? "Fahrt";
 }
 
 function selectedTrips()
@@ -196,7 +213,7 @@ function showHistory()
         const header = document.createElement("div");
         header.className = "trip-row-heading";
         const heading = document.createElement("strong");
-        heading.textContent = fixedPurposes.get(trip.purpose) ?? trip.purposeLabel ?? "Fahrt";
+        heading.textContent = purposeTitle(trip);
         header.append(heading);
         if (Number.isFinite(trip.odometerStart) && Number.isFinite(trip.odometerEnd))
         {
@@ -349,18 +366,14 @@ async function savePosition(withGps)
     let gps;
     try
     {
-        const purpose = readPurpose();
+        const purpose = readPurpose(purposeSelect, customPurpose);
         const plate = vehiclePlate.value.trim().replace(/\s+/g, " ").toUpperCase();
         if (plate.length > 20)
         {
             vehiclePlate.focus();
             throw new Error("Bitte gib ein Kennzeichen mit höchstens 20 Zeichen ein.");
         }
-        const savedPurposes = [...(state.savedPurposes ?? [])];
-        if (purpose.purposeLabel && !savedPurposes.includes(purpose.purposeLabel))
-        {
-            savedPurposes.push(purpose.purposeLabel);
-        }
+        const savedPurposes = savedPurposesWith(purpose);
         const odometerStart = readOdometer(startKm);
         const odometerEnd = current ? readOdometer(endKm) : null;
         if (odometerStart !== null && odometerEnd !== null && odometerEnd < odometerStart)
@@ -436,9 +449,22 @@ function transferFile()
     return JSON.stringify({format: transferFormat, version: 1, trips});
 }
 
+function showCorrectionCustomPurpose()
+{
+    byId("correction-custom-purpose-label").hidden = correctionPurposeSelect.value !== "custom";
+}
+
 function openCorrection(trip)
 {
     correctionTripId = trip.id;
+    correctionPurposeSelect.replaceChildren(...Array.from(purposeSelect.children, option => option.cloneNode(true)));
+    correctionPurposeSelect.value = trip.purpose === "custom" ? "own:" + trip.purposeLabel : trip.purpose;
+    if (!correctionPurposeSelect.value)
+    {
+        correctionPurposeSelect.value = "custom";
+    }
+    correctionCustomPurpose.value = trip.purposeLabel ?? "";
+    showCorrectionCustomPurpose();
     byId("correction-date").textContent = dateTime.format(new Date(trip.started));
     byId("correction-plate").value = trip.vehiclePlate ?? "";
     byId("correction-start").value = Number.isFinite(trip.odometerStart) ? formatOdometer(trip.odometerStart) : "";
@@ -454,11 +480,16 @@ function saveCorrection(event)
     {
         const index = state.trips.findIndex(trip => trip.id === correctionTripId);
         if (index < 0)
+        {
             throw new Error("Die Fahrt wurde nicht gefunden.");
+        }
         const trip = state.trips[index];
+        const purpose = readPurpose(correctionPurposeSelect, correctionCustomPurpose);
         const plate = byId("correction-plate").value.trim().replace(/\s+/g, " ").toUpperCase();
         if (plate.length > 20)
+        {
             throw new Error("Bitte gib ein Kennzeichen mit höchstens 20 Zeichen ein.");
+        }
         const odometerStart = readOdometer(byId("correction-start"));
         const odometerEnd = readOdometer(byId("correction-end"));
         if (odometerStart !== null && odometerEnd !== null && odometerEnd < odometerStart)
@@ -467,6 +498,7 @@ function saveCorrection(event)
             throw new Error("Der Kilometerstand am Ziel muss mindestens dem Startwert entsprechen.");
         }
         const changes = [
+            ["Fahrtzweck", purposeTitle(trip), purposeTitle(purpose)],
             ["Kennzeichen", trip.vehiclePlate ?? "", plate],
             ["Tacho Start", trip.odometerStart ?? null, odometerStart],
             ["Tacho Ziel", trip.odometerEnd ?? null, odometerEnd]
@@ -478,8 +510,10 @@ function saveCorrection(event)
                 field + " " + displayValue(before) + " → " + displayValue(after)).join(" · ");
             const corrections = [...(trip.corrections ?? []), {at: new Date().toISOString(), summary}];
             const trips = [...state.trips];
-            trips[index] = {...trip, vehiclePlate: plate || undefined, odometerStart, odometerEnd, corrections};
-            persist({...state, trips});
+            const updatedPurpose = purposeTitle(trip) === purposeTitle(purpose) ? {} : purpose;
+            trips[index] = {...trip, ...updatedPurpose, vehiclePlate: plate || undefined, odometerStart, odometerEnd, corrections};
+            persist({...state, trips, savedPurposes: savedPurposesWith(updatedPurpose)});
+            refreshPurposes();
             showHistory();
             suggestStart();
         }
@@ -941,6 +975,7 @@ function refreshHistoryFilter()
 }
 month.addEventListener("change", refreshHistoryFilter);
 historyVehicle.addEventListener("change", refreshHistoryFilter);
+correctionPurposeSelect.addEventListener("change", showCorrectionCustomPurpose);
 correctionForm.addEventListener("submit", saveCorrection);
 byId("correction-cancel").addEventListener("click", () => correctionDialog.close());
 const backupFile = byId("json-restore-file");
