@@ -1,6 +1,6 @@
 "use strict";
 
-const release = 8;
+const release = 9;
 const cachePrefix = "fahrwerk-offline-v";
 const current = cachePrefix + release;
 const root = new URL(self.registration.scope);
@@ -30,7 +30,7 @@ self.addEventListener("install", event =>
             const response = await fetch(url, {cache: "no-store"});
             if (!response.ok)
             {
-                throw new Error("fahrWerk-Datei fehlt: " + file);
+                throw new Error("FahrWerk-Datei fehlt: " + file);
             }
             const marker = {
                 "index.html": '<meta name="fahrwerk-release" content="' + release + '">',
@@ -41,7 +41,7 @@ self.addEventListener("install", event =>
             }[file];
             if (marker && !(await response.clone().text()).replace(/\r\n/g, "\n").includes(marker))
             {
-                throw new Error("fahrWerk-Datei gehört zu einer anderen Version: " + file);
+                throw new Error("FahrWerk-Datei gehört zu einer anderen Version: " + file);
             }
             return [url, response];
         }));

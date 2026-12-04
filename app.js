@@ -1,4 +1,4 @@
-// fahrwerk-release: 8
+// fahrwerk-release: 9
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -62,7 +62,7 @@ function persist(next)
 {
     if (localStorage.getItem(storageKey) !== stored)
     {
-        throw new Error("Ein anderes fahrWerk-Fenster hat Fahrten geändert. Bitte öffne die App erneut.");
+        throw new Error("Ein anderes FahrWerk-Fenster hat Fahrten geändert. Bitte öffne die App erneut.");
     }
     const serialized = JSON.stringify(next);
     localStorage.setItem(storageKey, serialized);
@@ -557,7 +557,7 @@ function backupTrips(text)
 {
     const data = JSON.parse(text);
     if (data?.format !== transferFormat || data.version !== 1 || !Array.isArray(data.trips))
-        throw new Error("Bitte eine fahrWerk-JSON-Sicherung auswählen.");
+        throw new Error("Bitte eine FahrWerk-JSON-Sicherung auswählen.");
 
     const validDate = value => typeof value === "string" && Number.isFinite(Date.parse(value));
     const validOdometer = value => value == null || (Number.isFinite(value) && value >= 0 && value <= 3000000 &&
@@ -938,7 +938,7 @@ function initOffline()
                 }
                 candidate.postMessage({activate: release});
                 await new Promise(resolve => setTimeout(resolve, 6000));
-                message("update-status", "Das Update wurde geladen. Öffne fahrWerk erneut, um es zu starten.");
+                message("update-status", "Das Update wurde geladen. Öffne FahrWerk erneut, um es zu starten.");
             }
             catch (error)
             {
@@ -1113,7 +1113,7 @@ function downloadBackup(trips, suffix)
     const url = URL.createObjectURL(new Blob([data], {type: "application/json"}));
     const link = document.createElement("a");
     link.href = url;
-    link.download = "fahrWerk-" + suffix + ".json";
+    link.download = "FahrWerk-" + suffix + ".json";
     document.body.append(link);
     link.click();
     link.remove();
