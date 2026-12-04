@@ -1,4 +1,4 @@
-/* fahrwerk-release: 6
+/* fahrwerk-release: 8
 */
 :root {
   color-scheme: light;
@@ -72,6 +72,7 @@ footer { flex-wrap: wrap; }
 #trip-list details { margin-top: 8px; color: var(--muted); font-size: .88rem; }
 #trip-list details li { border: 0; padding: 3px 0; }
 #correction-form > label:not([hidden]) { display: block; margin-bottom: 10px; }
+#correction-form > .fields + .fields { margin-top: 10px; }
 #correction-dialog, #odometer-dialog {
   width: min(460px, calc(100% - 24px));
   max-height: 90dvh;

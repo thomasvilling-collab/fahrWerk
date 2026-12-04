@@ -1,4 +1,4 @@
-// fahrwerk-release: 6
+// fahrwerk-release: 8
 "use strict";
 
 (() =>

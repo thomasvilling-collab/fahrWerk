@@ -1,4 +1,4 @@
-// fahrwerk-release: 6
+// fahrwerk-release: 8
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -467,10 +467,28 @@ function openCorrection(trip)
     showCorrectionCustomPurpose();
     byId("correction-date").textContent = dateTime.format(new Date(trip.started));
     byId("correction-plate").value = trip.vehiclePlate ?? "";
+    byId("correction-start-label").value = trip.start.label;
+    byId("correction-end-label").value = trip.end.label;
     byId("correction-start").value = Number.isFinite(trip.odometerStart) ? formatOdometer(trip.odometerStart) : "";
     byId("correction-end").value = Number.isFinite(trip.odometerEnd) ? formatOdometer(trip.odometerEnd) : "";
     message("correction-status", "");
     correctionDialog.showModal();
+}
+
+function readCorrectionLocation(input, endpoint, fieldName)
+{
+    const label = input.value.trim();
+    if (label.length > input.maxLength)
+    {
+        input.focus();
+        throw new Error(fieldName + ": Bitte höchstens " + input.maxLength + " Zeichen eingeben.");
+    }
+    if (!label && !endpoint.gps)
+    {
+        input.focus();
+        throw new Error(fieldName + ": Bitte einen Ort eingeben, da keine GPS-Daten vorliegen.");
+    }
+    return label;
 }
 
 function saveCorrection(event)
@@ -490,6 +508,8 @@ function saveCorrection(event)
         {
             throw new Error("Bitte gib ein Kennzeichen mit höchstens 20 Zeichen ein.");
         }
+        const startPlace = readCorrectionLocation(byId("correction-start-label"), trip.start, "Startort");
+        const endPlace = readCorrectionLocation(byId("correction-end-label"), trip.end, "Zielort");
         const odometerStart = readOdometer(byId("correction-start"));
         const odometerEnd = readOdometer(byId("correction-end"));
         if (odometerStart !== null && odometerEnd !== null && odometerEnd < odometerStart)
@@ -500,6 +520,8 @@ function saveCorrection(event)
         const changes = [
             ["Fahrtzweck", purposeTitle(trip), purposeTitle(purpose)],
             ["Kennzeichen", trip.vehiclePlate ?? "", plate],
+            ["Startort", trip.start.label, startPlace],
+            ["Zielort", trip.end.label, endPlace],
             ["Tacho Start", trip.odometerStart ?? null, odometerStart],
             ["Tacho Ziel", trip.odometerEnd ?? null, odometerEnd]
         ].filter(([, before, after]) => before !== after);
@@ -511,7 +533,12 @@ function saveCorrection(event)
             const corrections = [...(trip.corrections ?? []), {at: new Date().toISOString(), summary}];
             const trips = [...state.trips];
             const updatedPurpose = purposeTitle(trip) === purposeTitle(purpose) ? {} : purpose;
-            trips[index] = {...trip, ...updatedPurpose, vehiclePlate: plate || undefined, odometerStart, odometerEnd, corrections};
+            trips[index] = {
+                ...trip, ...updatedPurpose, vehiclePlate: plate || undefined,
+                start: {...trip.start, label: startPlace},
+                end: {...trip.end, label: endPlace},
+                odometerStart, odometerEnd, corrections
+            };
             persist({...state, trips, savedPurposes: savedPurposesWith(updatedPurpose)});
             refreshPurposes();
             showHistory();
@@ -550,7 +577,7 @@ function backupTrips(text)
             !validOdometer(trip.odometerStart) || !validOdometer(trip.odometerEnd) ||
             (trip.odometerStart != null && trip.odometerEnd != null && trip.odometerEnd < trip.odometerStart) ||
             (trip.corrections !== undefined && (!Array.isArray(trip.corrections) || trip.corrections.some(item =>
-                !validDate(item?.at) || typeof item.summary !== "string" || item.summary.length > 500))))
+                !validDate(item?.at) || typeof item.summary !== "string" || item.summary.length > 1000))))
             throw new Error("Die Sicherung enthält ungültige Fahrtdaten. Es wurden keine Fahrten übernommen.");
     }
     return data.trips;
@@ -558,27 +585,71 @@ function backupTrips(text)
 
 function restoreBackup(records)
 {
-    const ids = new Set(state.trips.map(trip => trip.id));
-    if (state.active)
-        ids.add(state.active.id);
-    const imported = records.filter(trip =>
+    const byTripId = new Map(state.trips.map(trip => [trip.id, trip]));
+    let added = 0;
+    let updated = 0;
+    for (const trip of records)
     {
-        if (ids.has(trip.id))
-            return false;
-        ids.add(trip.id);
-        return true;
-    });
-    if (imported.length)
+        if (trip.id === state.active?.id)
+        {
+            continue;
+        }
+        const prior = byTripId.get(trip.id);
+        if (!prior)
+        {
+            byTripId.set(trip.id, trip);
+            added++;
+            continue;
+        }
+        const fields = entry => ({
+            Beginn: entry.started, Ende: entry.ended, Fahrtzweck: purposeTitle(entry),
+            Kennzeichen: entry.vehiclePlate || "", Startort: place(entry.start), Zielort: place(entry.end),
+            "Tacho Start": entry.odometerStart ?? "", "Tacho Ziel": entry.odometerEnd ?? ""
+        });
+        const before = fields(prior);
+        const after = fields(trip);
+        const differences = Object.keys(after).filter(key => before[key] !== after[key])
+            .map(key => key + ": " + before[key] + " → " + after[key]);
+        for (const [key, title] of [["start", "Start-GPS"], ["end", "Ziel-GPS"]])
+        {
+            for (const field of ["lat", "lon", "accuracy"])
+            {
+                if (prior[key].gps?.[field] !== trip[key].gps?.[field])
+                {
+                    differences.push(title + " " + field + ": " + (prior[key].gps?.[field] ?? "–") + " → " + (trip[key].gps?.[field] ?? "–"));
+                }
+            }
+        }
+        const history = [...(prior.corrections ?? [])];
+        for (const item of trip.corrections ?? [])
+        {
+            if (!history.some(old => old.at === item.at && old.summary === item.summary))
+            {
+                history.push(item);
+            }
+        }
+        if (history.length > (prior.corrections?.length ?? 0))
+        {
+            differences.push("Zusätzliche Einträge im Korrekturverlauf");
+        }
+        if (differences.length && confirm("Fahrt vom " + dateTime.format(new Date(trip.started)) +
+            " aus der Datei übernehmen?\n\n" + differences.join("\n")))
+        {
+            byTripId.set(trip.id, {...trip, corrections: history.sort((a, b) => Date.parse(a.at) - Date.parse(b.at))});
+            updated++;
+        }
+    }
+    if (added || updated)
     {
-        const trips = [...state.trips, ...imported].sort((a,b) => Date.parse(b.started) - Date.parse(a.started));
+        const trips = [...byTripId.values()].sort((a,b) => Date.parse(b.started) - Date.parse(a.started));
         const savedPurposes = [...new Set([...(state.savedPurposes ?? []),
-            ...imported.filter(trip => trip.purpose === "custom").map(trip => trip.purposeLabel)])];
+            ...trips.filter(trip => trip.purpose === "custom").map(trip => trip.purposeLabel)])];
         persist({...state, trips, savedPurposes});
         refreshPurposes();
         showHistory();
         suggestStart();
     }
-    return {added: imported.length, existing: records.length - imported.length};
+    return {added, updated, existing: records.length - added - updated};
 }
 
 function pairingUrl(value)
@@ -990,8 +1061,8 @@ backupFile.addEventListener("change", async () =>
     {
         if (file.size > 10 * 1024 * 1024)
             throw new Error("Die JSON-Datei darf höchstens 10 MB groß sein.");
-        const {added, existing} = restoreBackup(backupTrips(await file.text()));
-        message("send-status", added + " übernommen · " + existing + " bereits vorhanden");
+        const {added, updated, existing} = restoreBackup(backupTrips(await file.text()));
+        message("send-status", added + " neu · " + updated + " aktualisiert · " + existing + " beibehalten");
     }
     catch (error)
     {
