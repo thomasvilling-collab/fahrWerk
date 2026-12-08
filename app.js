@@ -1,4 +1,4 @@
-// fahrwerk-release: 9
+// fahrwerk-release: 10
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -21,6 +21,7 @@ const correctionForm = byId("correction-form");
 const correctionPurposeSelect = byId("correction-purpose");
 const correctionCustomPurpose = byId("correction-custom-purpose");
 let correctionTripId;
+let correctionGap;
 const historyPageSize = 20;
 let historyLimit = historyPageSize;
 const purposeSelect = byId("purpose");
@@ -134,6 +135,49 @@ function purposeTitle(trip)
     return fixedPurposes.get(trip.purpose) ?? trip.purposeLabel ?? "Fahrt";
 }
 
+function lastUsedTrip()
+{
+    return state.trips.find(trip => trip.id === state.lastTripId) ?? state.trips[0];
+}
+
+function selectPurpose(select, input, trip)
+{
+    select.value = trip ? (trip.purpose === "custom" ? "own:" + trip.purposeLabel : trip.purpose) : "forest";
+    input.value = trip?.purposeLabel ?? "";
+    if (!select.value)
+        select.value = "custom";
+}
+
+function locationKey(label)
+{
+    return label.trim().replace(/\s+/g, " ").toLocaleLowerCase("de");
+}
+
+function knownLocations()
+{
+    const locations = new Map();
+    const trips = [...state.trips].sort((a, b) => Date.parse(a.ended) - Date.parse(b.ended));
+    for (const trip of trips)
+    {
+        for (const endpoint of [trip.start, trip.end])
+        {
+            if (endpoint.label.trim() && endpoint.gps)
+                locations.set(locationKey(endpoint.label), endpoint);
+        }
+    }
+    const start = state.active?.start;
+    if (start?.label.trim() && start.gps)
+        locations.set(locationKey(start.label), start);
+    return locations;
+}
+
+function refreshLocations()
+{
+    const labels = [...knownLocations().values()].map(endpoint => endpoint.label);
+    labels.sort((a, b) => a.localeCompare(b, "de"));
+    byId("known-locations").replaceChildren(...labels.map(label => new Option(label, label)));
+}
+
 function selectedTrips()
 {
     return state.trips.filter(trip =>
@@ -199,10 +243,58 @@ function suggestStart()
     byId("odometer-suggestion").hidden = !last;
 }
 
+function mileageGaps()
+{
+    const gaps = new Map();
+    const previousByPlate = new Map();
+    const trips = [...state.trips].sort((a, b) => Date.parse(a.started) - Date.parse(b.started) ||
+        Date.parse(a.ended) - Date.parse(b.ended) || (a.odometerStart ?? 0) - (b.odometerStart ?? 0));
+    for (const trip of trips)
+    {
+        const key = plateKey(trip.vehiclePlate);
+        if (!key)
+            continue;
+        const previous = previousByPlate.get(key);
+        if (previous && Date.parse(previous.ended) <= Date.parse(trip.started) &&
+            Number.isFinite(previous.odometerEnd) && Number.isFinite(trip.odometerStart) &&
+            trip.odometerStart > previous.odometerEnd)
+        {
+            gaps.set(trip.id, {
+                started: previous.ended, ended: trip.started, vehiclePlate: trip.vehiclePlate,
+                start: previous.end, end: trip.start,
+                odometerStart: previous.odometerEnd, odometerEnd: trip.odometerStart
+            });
+        }
+        if (!previous || Date.parse(trip.ended) >= Date.parse(previous.ended))
+            previousByPlate.set(key, trip);
+    }
+    return gaps;
+}
+
+function appendGap(list, gap, followingTrip)
+{
+    const row = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = "Kilometerlücke · " + decimal.format(gap.odometerEnd - gap.odometerStart) + " km";
+    const detail = document.createElement("span");
+    detail.textContent = gap.vehiclePlate + " · " + decimal.format(gap.odometerStart) + " → " +
+        decimal.format(gap.odometerEnd) + " km\n" + dateTime.format(new Date(gap.started)) + " – " +
+        dateTime.format(new Date(gap.ended));
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "secondary trip-edit";
+    add.textContent = "Als Fahrt nachtragen";
+    add.addEventListener("click", () => openCorrection(gap, followingTrip));
+    row.append(title, detail, add);
+    list.append(row);
+}
+
 function showHistory()
 {
     refreshHistoryVehicles();
     const records = selectedTrips();
+    const gaps = mileageGaps();
+    refreshLocations();
     const list = byId("trip-list");
     list.replaceChildren();
     let distance = 0;
@@ -210,6 +302,7 @@ function showHistory()
     for (const trip of records.slice(0, historyLimit))
     {
         const row = document.createElement("li");
+        row.dataset.trip = trip.id;
         const header = document.createElement("div");
         header.className = "trip-row-heading";
         const heading = document.createElement("strong");
@@ -225,7 +318,11 @@ function showHistory()
         date.textContent = [dateTime.format(new Date(trip.started)), trip.vehiclePlate].filter(Boolean).join(" · ");
         const detail = document.createElement("span");
         detail.textContent = "Start: " + place(trip.start) + "\nZiel: " + place(trip.end);
-        row.append(header, date, detail);
+        const odometers = document.createElement("span");
+        const reading = value => Number.isFinite(value) ? decimal.format(value) + " km" : "offen";
+        odometers.textContent = "Tacho Start: " + reading(trip.odometerStart) +
+            " · Tacho Ziel: " + reading(trip.odometerEnd);
+        row.append(header, date, detail, odometers);
         const edit = document.createElement("button");
         edit.type = "button";
         edit.className = "secondary trip-edit";
@@ -249,6 +346,9 @@ function showHistory()
             row.append(history);
         }
         list.append(row);
+        const gap = gaps.get(trip.id);
+        if (gap)
+            appendGap(list, gap, trip);
     }
     for (const trip of records)
     {
@@ -282,21 +382,16 @@ function restoreForm()
         " · " + coordinates(trip.start.gps) : "";
     suggestedStart = "";
     byId("odometer-suggestion").hidden = true;
+    selectPurpose(purposeSelect, customPurpose, trip ?? lastUsedTrip());
     if (trip)
     {
-        purposeSelect.value = trip.purpose === "custom" ? "own:" + trip.purposeLabel : trip.purpose;
-        if (!purposeSelect.value)
-        {
-            purposeSelect.value = "custom";
-            customPurpose.value = trip.purposeLabel ?? "";
-        }
         startLabel.value = trip.start.label;
         startKm.value = trip.odometerStart === null ? "" : formatOdometer(trip.odometerStart);
         vehiclePlate.value = trip.vehiclePlate ?? "";
     }
     else
     {
-        vehiclePlate.value = state.trips[0]?.vehiclePlate ?? "";
+        vehiclePlate.value = lastUsedTrip()?.vehiclePlate ?? "";
         suggestStart();
     }
     manual.hidden = true;
@@ -363,7 +458,6 @@ async function savePosition(withGps)
     {
         button.disabled = true;
     }
-    let gps;
     try
     {
         const purpose = readPurpose(purposeSelect, customPurpose);
@@ -390,7 +484,9 @@ async function savePosition(withGps)
         {
             throw new Error("Die Endzeit liegt vor der Startzeit. Bitte die Uhrzeit des Geräts prüfen.");
         }
-        if (withGps)
+        const locations = knownLocations();
+        let gps = locations.get(locationKey(label))?.gps;
+        if (withGps && !gps)
         {
             message("trip-status", "Standort wird ermittelt …");
             try
@@ -413,15 +509,16 @@ async function savePosition(withGps)
         {
             const trip = {...current, ...purpose, vehiclePlate: plate || undefined,
                 end: endpoint, ended: timestamp, odometerStart, odometerEnd,
-                start: {...current.start, label: startText}};
-            persist({...state, savedPurposes, active: null, trips: [trip, ...state.trips]});
+                start: {...current.start, label: startText,
+                    gps: locationKey(startText) === locationKey(current.start.label) ? current.start.gps
+                        : locations.get(locationKey(startText))?.gps ?? current.start.gps}};
+            persist({...state, savedPurposes, lastTripId: trip.id, active: null, trips: [trip, ...state.trips]});
             form.reset();
             message("trip-status", "Fahrt auf diesem Gerät gespeichert.");
         }
         else
         {
-            const id = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-                value => value.toString(16).padStart(2, "0")).join("");
+            const id = newTripId();
             persist({...state, savedPurposes, active: {id, ...purpose, vehiclePlate: plate || undefined,
                 start: endpoint, started: timestamp, odometerStart}});
             message("trip-status", "Start gespeichert. Tippe am Ziel auf „Fahrt beenden“.");
@@ -454,18 +551,38 @@ function showCorrectionCustomPurpose()
     byId("correction-custom-purpose-label").hidden = correctionPurposeSelect.value !== "custom";
 }
 
-function openCorrection(trip)
+function newTripId()
+{
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        value => value.toString(16).padStart(2, "0")).join("");
+}
+
+function localDateTime(timestamp)
+{
+    const date = new Date(timestamp);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+}
+
+function openCorrection(trip, followingTrip)
 {
     correctionTripId = trip.id;
+    correctionGap = followingTrip ? {trip, followingId: followingTrip.id} : null;
     correctionPurposeSelect.replaceChildren(...Array.from(purposeSelect.children, option => option.cloneNode(true)));
-    correctionPurposeSelect.value = trip.purpose === "custom" ? "own:" + trip.purposeLabel : trip.purpose;
-    if (!correctionPurposeSelect.value)
-    {
-        correctionPurposeSelect.value = "custom";
-    }
-    correctionCustomPurpose.value = trip.purposeLabel ?? "";
+    selectPurpose(correctionPurposeSelect, correctionCustomPurpose, followingTrip ? lastUsedTrip() : trip);
     showCorrectionCustomPurpose();
+    byId("correction-heading").textContent = followingTrip ? "Fahrt nachtragen" : "Fahrt korrigieren";
+    byId("correction-save").textContent = followingTrip ? "Fahrt speichern" : "Korrektur speichern";
+    byId("correction-date").hidden = Boolean(followingTrip);
     byId("correction-date").textContent = dateTime.format(new Date(trip.started));
+    byId("gap-times").hidden = !followingTrip;
+    for (const [field, timestamp] of [["gap-started", trip.started], ["gap-ended", trip.ended]])
+    {
+        const input = byId(field);
+        input.disabled = !followingTrip;
+        input.value = followingTrip ? localDateTime(timestamp) : "";
+    }
+    for (const field of ["correction-plate", "correction-start", "correction-end"])
+        byId(field).readOnly = Boolean(followingTrip);
     byId("correction-plate").value = trip.vehiclePlate ?? "";
     byId("correction-start-label").value = trip.start.label;
     byId("correction-end-label").value = trip.end.label;
@@ -475,7 +592,7 @@ function openCorrection(trip)
     correctionDialog.showModal();
 }
 
-function readCorrectionLocation(input, endpoint, fieldName)
+function readCorrectionLocation(input, endpoint, fieldName, locations)
 {
     const label = input.value.trim();
     if (label.length > input.maxLength)
@@ -483,12 +600,45 @@ function readCorrectionLocation(input, endpoint, fieldName)
         input.focus();
         throw new Error(fieldName + ": Bitte höchstens " + input.maxLength + " Zeichen eingeben.");
     }
-    if (!label && !endpoint.gps)
+    const known = locations.get(locationKey(label))?.gps;
+    const gps = locationKey(label) === locationKey(endpoint.label)
+        ? endpoint.gps ?? known ?? null : known ?? (correctionGap ? null : endpoint.gps) ?? null;
+    if (!label && !gps)
     {
         input.focus();
         throw new Error(fieldName + ": Bitte einen Ort eingeben, da keine GPS-Daten vorliegen.");
     }
-    return label;
+    return {label, gps};
+}
+
+function saveGap(purpose, start, end)
+{
+    const {trip, followingId} = correctionGap;
+    const current = mileageGaps().get(followingId);
+    if (!current || JSON.stringify(current) !== JSON.stringify(trip))
+        throw new Error("Die Kilometerlücke hat sich geändert. Bitte öffne sie erneut.");
+
+    const readTime = (id, original) =>
+    {
+        const value = byId(id).value;
+        return (value.length === 16 ? value + ":00" : value) === localDateTime(original)
+            ? Date.parse(original) : Date.parse(value);
+    };
+    const started = readTime("gap-started", trip.started);
+    const ended = readTime("gap-ended", trip.ended);
+    if (!(started >= Date.parse(trip.started) && ended <= Date.parse(trip.ended) && ended >= started))
+        throw new Error("Beginn und Ende müssen in der Kilometerlücke liegen.");
+
+    const created = new Date().toISOString();
+    const entry = {
+        ...trip, ...purpose, id: newTripId(), start, end,
+        started: new Date(started).toISOString(), ended: new Date(ended).toISOString(),
+        corrections: [{at: created, summary: "Aus Kilometerlücke nachgetragen"}]
+    };
+    const trips = [...state.trips, entry].sort((a, b) =>
+        Date.parse(b.started) - Date.parse(a.started) || Date.parse(b.ended) - Date.parse(a.ended));
+    persist({...state, trips, savedPurposes: savedPurposesWith(purpose), lastTripId: entry.id});
+    message("trip-status", "Fahrt aus Kilometerlücke gespeichert.");
 }
 
 function saveCorrection(event)
@@ -497,19 +647,36 @@ function saveCorrection(event)
     try
     {
         const index = state.trips.findIndex(trip => trip.id === correctionTripId);
-        if (index < 0)
+        if (index < 0 && !correctionGap)
         {
             throw new Error("Die Fahrt wurde nicht gefunden.");
         }
-        const trip = state.trips[index];
+        const trip = correctionGap?.trip ?? state.trips[index];
         const purpose = readPurpose(correctionPurposeSelect, correctionCustomPurpose);
         const plate = byId("correction-plate").value.trim().replace(/\s+/g, " ").toUpperCase();
         if (plate.length > 20)
         {
             throw new Error("Bitte gib ein Kennzeichen mit höchstens 20 Zeichen ein.");
         }
-        const startPlace = readCorrectionLocation(byId("correction-start-label"), trip.start, "Startort");
-        const endPlace = readCorrectionLocation(byId("correction-end-label"), trip.end, "Zielort");
+        const locations = knownLocations();
+        const start = readCorrectionLocation(byId("correction-start-label"), trip.start, "Startort", locations);
+        const end = readCorrectionLocation(byId("correction-end-label"), trip.end, "Zielort", locations);
+        if (correctionGap)
+        {
+            saveGap(purpose, start, end);
+            refreshPurposes();
+            if (!state.active)
+            {
+                selectPurpose(purposeSelect, customPurpose, purpose);
+                vehiclePlate.value = lastUsedTrip().vehiclePlate ?? "";
+                suggestStart();
+            }
+            showCustomPurpose();
+            showHistory();
+            correctionDialog.close();
+            byId("history-heading").focus();
+            return;
+        }
         const odometerStart = readOdometer(byId("correction-start"));
         const odometerEnd = readOdometer(byId("correction-end"));
         if (odometerStart !== null && odometerEnd !== null && odometerEnd < odometerStart)
@@ -520,8 +687,8 @@ function saveCorrection(event)
         const changes = [
             ["Fahrtzweck", purposeTitle(trip), purposeTitle(purpose)],
             ["Kennzeichen", trip.vehiclePlate ?? "", plate],
-            ["Startort", trip.start.label, startPlace],
-            ["Zielort", trip.end.label, endPlace],
+            ["Startort", trip.start.label, start.label],
+            ["Zielort", trip.end.label, end.label],
             ["Tacho Start", trip.odometerStart ?? null, odometerStart],
             ["Tacho Ziel", trip.odometerEnd ?? null, odometerEnd]
         ].filter(([, before, after]) => before !== after);
@@ -535,8 +702,7 @@ function saveCorrection(event)
             const updatedPurpose = purposeTitle(trip) === purposeTitle(purpose) ? {} : purpose;
             trips[index] = {
                 ...trip, ...updatedPurpose, vehiclePlate: plate || undefined,
-                start: {...trip.start, label: startPlace},
-                end: {...trip.end, label: endPlace},
+                start, end,
                 odometerStart, odometerEnd, corrections
             };
             persist({...state, trips, savedPurposes: savedPurposesWith(updatedPurpose)});
@@ -1029,7 +1195,7 @@ byId("history-more").addEventListener("click", () =>
     const firstNewRow = historyLimit;
     historyLimit += historyPageSize;
     showHistory();
-    const row = byId("trip-list").children[firstNewRow];
+    const row = byId("trip-list").querySelectorAll("[data-trip]")[firstNewRow];
     if (row)
     {
         row.tabIndex = -1;

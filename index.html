@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#172e24">
-  <meta name="fahrwerk-release" content="9">
+  <meta name="fahrwerk-release" content="10">
   <title>FahrWerk – Fahrtenbuch</title>
-  <link rel="stylesheet" href="style.css?v=9">
-  <link rel="manifest" href="manifest.webmanifest?v=9">
-  <link rel="icon" href="icon-192.png?v=9">
-  <link rel="apple-touch-icon" href="icon-180.png?v=9">
-  <script src="vendor/jsQR.js?v=9" defer></script>
-  <script src="odometer.js?v=9" defer></script>
-  <script src="app.js?v=9" defer></script>
+  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="manifest" href="manifest.webmanifest?v=10">
+  <link rel="icon" href="icon-192.png?v=10">
+  <link rel="apple-touch-icon" href="icon-180.png?v=10">
+  <script src="vendor/jsQR.js?v=10" defer></script>
+  <script src="odometer.js?v=10" defer></script>
+  <script src="app.js?v=10" defer></script>
 </head>
 <body>
   <header>
@@ -48,7 +48,7 @@
         </div>
         <div class="fields">
           <label>Startort <span class="optional">optional bei GPS</span>
-            <input id="start-label" maxlength="120" placeholder="z. B. Hof">
+            <input id="start-label" list="known-locations" maxlength="120" placeholder="z. B. Hof">
           </label>
           <label>Kilometerstand Start <span class="optional">optional</span>
             <input id="odometer-start" inputmode="decimal" placeholder="km" maxlength="9" aria-describedby="odometer-suggestion">
@@ -62,7 +62,7 @@
         <div id="end-fields" hidden>
           <div class="fields">
             <label>Zielort <span class="optional">optional bei GPS</span>
-              <input id="end-label" maxlength="120" placeholder="z. B. Waldweg Nord">
+              <input id="end-label" list="known-locations" maxlength="120" placeholder="z. B. Waldweg Nord">
             </label>
             <label>Kilometerstand Ziel <span class="optional">optional</span>
               <input id="odometer-end" inputmode="decimal" placeholder="km" maxlength="9">
@@ -121,7 +121,7 @@
       <p id="send-status" class="status" role="status"></p>
     </section>
     <footer>
-      <span>FahrWerk <span id="app-version">1.2.4</span></span>
+      <span>FahrWerk <span id="app-version">1.2.5</span></span>
       <div class="update-actions">
         <button type="button" id="check-update" class="secondary" hidden>Update anfordern</button>
         <button type="button" id="apply-update" hidden>Neue Version installieren</button>
@@ -129,18 +129,23 @@
       <p class="status" id="update-status" role="status"></p>
     </footer>
   </main>
+  <datalist id="known-locations"></datalist>
   <dialog id="correction-dialog" aria-labelledby="correction-heading">
     <h2 id="correction-heading">Fahrt korrigieren</h2>
     <p class="hint" id="correction-date"></p>
     <form id="correction-form">
+      <div class="fields" id="gap-times" hidden>
+        <label>Beginn <input id="gap-started" type="datetime-local" step="1" required disabled></label>
+        <label>Ende <input id="gap-ended" type="datetime-local" step="1" required disabled></label>
+      </div>
       <label>Fahrtzweck <select id="correction-purpose"></select></label>
       <label id="correction-custom-purpose-label" hidden>Eigener Fahrtzweck
         <input id="correction-custom-purpose" maxlength="80" placeholder="z. B. Material holen">
       </label>
       <label>Kennzeichen <input id="correction-plate" maxlength="20" autocomplete="off" autocapitalize="characters"></label>
       <div class="fields">
-        <label>Startort <input id="correction-start-label" maxlength="120"></label>
-        <label>Zielort <input id="correction-end-label" maxlength="120"></label>
+        <label>Startort <input id="correction-start-label" list="known-locations" maxlength="120"></label>
+        <label>Zielort <input id="correction-end-label" list="known-locations" maxlength="120"></label>
       </div>
       <div class="fields">
         <label>Tacho Start (km) <input id="correction-start" inputmode="decimal" maxlength="9"></label>
@@ -148,7 +153,7 @@
       </div>
       <p class="status" id="correction-status" role="status"></p>
       <div class="actions">
-        <button type="submit">Korrektur speichern</button>
+        <button type="submit" id="correction-save">Korrektur speichern</button>
         <button type="button" class="secondary" id="correction-cancel">Abbrechen</button>
       </div>
     </form>
