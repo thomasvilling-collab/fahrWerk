@@ -1,4 +1,4 @@
-// fahrwerk-release: 10
+// fahrwerk-release: 15
 "use strict";
 
 const byId = id => document.getElementById(id);
@@ -452,6 +452,7 @@ async function savePosition(withGps)
     const timestamp = new Date().toISOString();
     const label = (current ? endLabel : startLabel).value.trim();
     const startText = startLabel.value.trim();
+    const captureFields = withGps ? form.querySelectorAll("input:enabled, select:enabled") : [];
     captureInProgress = true;
     primary.disabled = manual.disabled = byId("discard").disabled = true;
     for (const button of tachoscanButtons)
@@ -467,7 +468,6 @@ async function savePosition(withGps)
             vehiclePlate.focus();
             throw new Error("Bitte gib ein Kennzeichen mit höchstens 20 Zeichen ein.");
         }
-        const savedPurposes = savedPurposesWith(purpose);
         const odometerStart = readOdometer(startKm);
         const odometerEnd = current ? readOdometer(endKm) : null;
         if (odometerStart !== null && odometerEnd !== null && odometerEnd < odometerStart)
@@ -484,10 +484,13 @@ async function savePosition(withGps)
         {
             throw new Error("Die Endzeit liegt vor der Startzeit. Bitte die Uhrzeit des Geräts prüfen.");
         }
-        const locations = knownLocations();
-        let gps = locations.get(locationKey(label))?.gps;
-        if (withGps && !gps)
+        let gps = null;
+        if (withGps)
         {
+            for (const field of captureFields)
+            {
+                field.disabled = true;
+            }
             message("trip-status", "Standort wird ermittelt …");
             try
             {
@@ -505,13 +508,12 @@ async function savePosition(withGps)
             throw new Error("Bitte zuerst den Ort eintragen.");
         }
         const endpoint = {label, gps: gps ?? null};
+        const savedPurposes = savedPurposesWith(purpose);
         if (current)
         {
             const trip = {...current, ...purpose, vehiclePlate: plate || undefined,
                 end: endpoint, ended: timestamp, odometerStart, odometerEnd,
-                start: {...current.start, label: startText,
-                    gps: locationKey(startText) === locationKey(current.start.label) ? current.start.gps
-                        : locations.get(locationKey(startText))?.gps ?? current.start.gps}};
+                start: {...current.start, label: startText}};
             persist({...state, savedPurposes, lastTripId: trip.id, active: null, trips: [trip, ...state.trips]});
             form.reset();
             message("trip-status", "Fahrt auf diesem Gerät gespeichert.");
@@ -532,6 +534,10 @@ async function savePosition(withGps)
     finally
     {
         captureInProgress = false;
+        for (const field of captureFields)
+        {
+            field.disabled = false;
+        }
         primary.disabled = manual.disabled = byId("discard").disabled = false;
         for (const button of tachoscanButtons)
         {
@@ -600,9 +606,12 @@ function readCorrectionLocation(input, endpoint, fieldName, locations)
         input.focus();
         throw new Error(fieldName + ": Bitte höchstens " + input.maxLength + " Zeichen eingeben.");
     }
-    const known = locations.get(locationKey(label))?.gps;
-    const gps = locationKey(label) === locationKey(endpoint.label)
-        ? endpoint.gps ?? known ?? null : known ?? (correctionGap ? null : endpoint.gps) ?? null;
+    let gps = endpoint.gps ?? null;
+    if (correctionGap)
+    {
+        const known = locations.get(locationKey(label))?.gps ?? null;
+        gps = locationKey(label) === locationKey(endpoint.label) ? gps ?? known : known;
+    }
     if (!label && !gps)
     {
         input.focus();
